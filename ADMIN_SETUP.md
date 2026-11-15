@@ -19,3 +19,11 @@ Download metrics represent successful catalog downloads reported by opted-in ins
 Community data deletion removes the installation's ratings, reports and events. Operational request logs are managed separately by Cloudflare. Configure retention policies and abuse monitoring before launch. Update App Store privacy declarations for device/installation identifiers, product interaction and submitted user content; the old Data Not Collected declaration must not ship with this version.
 
 Run `npm test` with Node 24. Tests use SQLite to exercise vote upserts, validation, reports, deletion, limits and access denial. Production Access, D1 and Apple credentials are not configured by these tests.
+
+## Verified configuration — 2026-11-15
+
+Zero Trust Free is active. The existing Pages Access application uses the Aether owner-only policy, allowing contact@aetherart.app. Preview dashboard sign-in and live catalog rendering were verified (49 entries: 45 static, 4 animated), including animated filtering and no browser console errors. Preview D1 is `aether-community-preview`; production D1 is `aether-community`; both were created with EU jurisdiction and the migration tables verified. They are bound separately as `DB`. Access issuer/audience/owner variables and separate private rate-limit salts are configured per environment. No credentials are committed.
+
+Production admin destinations are `aetherart.app/admin`, `aetherart.app/api/admin`, and the corresponding paths on the base pages.dev hostname. Preview subdomains remain protected. The site is configured to fail closed. After production deployment, verify the owner dashboard and unauthenticated API denial again.
+
+Apple sales reporting credentials remain unconfigured. Opt-in app activity starts with the new app version; no historical data was invented. Real codec coverage, Mac UI inspection and App Store privacy updates remain release checks in the app repository.

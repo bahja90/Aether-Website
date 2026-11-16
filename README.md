@@ -27,3 +27,15 @@ Run `python3 -m http.server 8000 --directory dist`, then open http://localhost:8
 The app is currently in beta. Replace the beta enquiry link with the approved App Store link when the public release is available. Business contact: contact@aetherart.app.
 
 Copyright 2026 Mohamed Babiker. Artwork and branding are not licensed for redistribution.
+
+
+
+## Creator rights and reporting workflow
+
+- Public policy: /copyright.html; content/contribution terms: /content-terms.html. Linked from the public footer and support page.
+- Existing app/API reason: Copyright or ownership. Reports remain private in the protected admin dashboard; rights holders may also email contact@aetherart.app without installing the app.
+- Creator intake is manual. No public upload feature, automatic licence acceptance, registered DMCA-agent status or statutory safe-harbour status is claimed.
+- Obtain a recorded permission covering the identified work and proposed uses before publication; do not mark rights cleared based only on a contributor attestation, AI generation, neutral naming or free access.
+- Review complaints, document evidence and decisions, restrict future distribution when appropriate, and assess a response before restoring content.
+- Policy and privacy text describe the workflow; they do not establish rights in the current catalog or resolve Apple's declaration.
+- No new service, payment provider or paid infrastructure is introduced.

@@ -2,8 +2,9 @@
 (()=>{
 const q=s=>document.querySelector(s);
 let state=null, tab='pending', refusing=null;
-const node=(tag,props={},...children)=>{const n=Object.assign(document.createElement(tag),props);n.append(...children.filter(c=>c!==null&&c!==undefined));return n;};
+const node=(tag,{dataset,...props}={},...children)=>{const n=Object.assign(document.createElement(tag),props);if(dataset)Object.assign(n.dataset,dataset);n.append(...children.filter(c=>c!==null&&c!==undefined));return n;};
 const quality=s=>{const long=Math.max(s.pixelWidth,s.pixelHeight);return long>=7680?'8K':long>=5120?'5K+':long>=3840?'4K':'below 4K';};
+const toast=(text,kind='ok')=>{const box=q('#toasts');if(!box)return;const t=node('div',{className:`toast ${kind}`,textContent:text});box.append(t);setTimeout(()=>t.remove(),4200);};
 const showError=text=>{const e=q('#error');e.hidden=!text;e.textContent=text||'';};
 
 async function api(path,method='GET',payload){
@@ -24,6 +25,9 @@ function renderPublishing(){
   if(!state.storageConnected)warnings.push('Storage is not connected to the website yet, so uploads and publishing are unavailable.');
   if(!state.emailConfigured)warnings.push('Email is not configured yet (RESEND_API_KEY). Authors will not receive emails until it is added.');
   q('#submission-warnings').hidden=!warnings.length;q('#submission-warnings').textContent=warnings.join(' ');
+  const light=(text,ok)=>node('span',{className:`light ${ok?'ok':'warn'}`,textContent:text});
+  q('#lights')?.replaceChildren(light(on?'Publishing on':'Publishing off',on),light(state.emailConfigured?'Email ready':'Email not set up',state.emailConfigured),
+    light(state.storageConnected?'Storage connected':'Storage not connected',state.storageConnected));
 }
 
 function card(s){
@@ -49,15 +53,18 @@ function card(s){
     s.description?node('p',{className:'desc',textContent:s.description}):null,
     s.refusalReason?node('p',{className:'desc',textContent:`Refusal reason: ${s.refusalReason}`}):null);
   if(pending){
-    const save=node('button',{type:'button',textContent:'Save changes'}), approve=node('button',{type:'button',className:'primary',textContent:state.publishing==='on'?'Approve & publish':'Approve'}), refuse=node('button',{type:'button',className:'danger',textContent:'Refuse…'});
+    const save=node('button',{type:'button',textContent:'Save changes'});
+    const approve=node('button',{type:'button',className:'primary',dataset:{key:'approve'}},state.publishing==='on'?'Approve and publish':'Approve',node('kbd',{textContent:'A'}));
+    const refuse=node('button',{type:'button',className:'danger',dataset:{key:'refuse'}},'Refuse…',node('kbd',{textContent:'R'}));
     const edits=()=>({title:fields.elements.title.value,authorName:fields.elements.authorName.value,category:category.value,tags:fields.elements.tags.value.split(',').map(t=>t.trim()).filter(Boolean)});
     const busy=async(button,work)=>{for(const b of [save,approve,refuse])b.disabled=true;button.textContent+='…';try{await work();showError('');await load();}catch(e){showError(e.message);for(const b of [save,approve,refuse])b.disabled=false;}};
-    save.onclick=()=>busy(save,()=>api(`/api/admin/submissions/${s.id}`,'PATCH',edits()));
-    approve.onclick=()=>busy(approve,async()=>{await api(`/api/admin/submissions/${s.id}`,'PATCH',edits());await api(`/api/admin/submissions/${s.id}/approve`,'POST',{});});
+    save.onclick=()=>busy(save,async()=>{await api(`/api/admin/submissions/${s.id}`,'PATCH',edits());toast(`Saved “${fields.elements.title.value}”`);});
+    approve.onclick=()=>busy(approve,async()=>{await api(`/api/admin/submissions/${s.id}`,'PATCH',edits());const r=await api(`/api/admin/submissions/${s.id}/approve`,'POST',{});
+      toast(r.waiting?`Approved “${s.title}”. It goes live when publishing is on.`:`Published “${s.title}”. The artist has been emailed.`);});
     refuse.onclick=()=>{refusing=s;q('#refuse-title').textContent=s.title;q('#refuse-reason').value='';q('#refuse-error').textContent='';q('#refuse-dialog').showModal();q('#refuse-reason').focus();};
     fields.append(node('div',{className:'actions'},approve,refuse,save));
   }
-  return node('article',{className:'submission'},media,fields);
+  return node('article',{className:'submission',tabIndex:-1,dataset:{id:s.id}},media,fields);
 }
 
 function render(){
@@ -84,7 +91,7 @@ q('#refuse-form').addEventListener('submit',async e=>{
   if(reason.length<5){q('#refuse-error').textContent='Write a reason of at least 5 characters.';return;}
   const send=q('#refuse-send');send.disabled=true;
   try{const r=await api(`/api/admin/submissions/${refusing.id}/refuse`,'POST',{reason});
-    q('#refuse-dialog').close();if(r.email!=='sent')showError(`Refused. The email was not sent (${r.email}).`);await load();}
+    q('#refuse-dialog').close();toast(r.email==='sent'?`Refused “${refusing.title}”. The reason was emailed.`:`Refused. The email was not sent (${r.email}).`,r.email==='sent'?'ok':'bad');await load();}
   catch(err){q('#refuse-error').textContent=err.message;}
   finally{send.disabled=false;}
 });
@@ -105,5 +112,12 @@ q('#publishing-toggle').onclick=async()=>{
   await load();
 };
 
+// Keyboard review: A approves and R refuses the card that has focus (or the first pending one).
+document.addEventListener('keydown',e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey||/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)||document.querySelector('dialog[open]'))return;
+  const key={a:'approve',r:'refuse'}[e.key.toLowerCase()];if(!key||tab!=='pending')return;
+  const card=document.activeElement?.closest?.('.submission')||q('.submission');const button=card?.querySelector(`[data-key="${key}"]`);
+  if(button&&!button.disabled){e.preventDefault();card.focus();button.click();}
+});
 load();setInterval(()=>{if(!document.hidden&&!q('#refuse-dialog').open)load();},60000);
 })();

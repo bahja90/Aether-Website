@@ -1,29 +1,306 @@
-let data=null;const $=s=>document.querySelector(s);
-function el(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;}
-function render(){
- const all=data.wallpapers,ratings=new Map(data.ratings.map(x=>[x.wallpaper_id.toLowerCase(),x])),downloads=new Map(data.downloads.map(x=>[x.wallpaper_id.toLowerCase(),x.count]));
- const author=w=>w.author||'Aether';
- const cards=[['Published wallpapers',all.length],['Static',all.filter(w=>w.kind==='Static').length],['Animated',all.filter(w=>w.kind==='Animated').length],['Categories',new Set(all.map(w=>w.category)).size],['Authors',new Set(all.map(author)).size],['Open reports',data.reports.filter(r=>r.status==='open').length]];
- $('#overview').replaceChildren(...cards.map(([label,value])=>{const n=el('article');n.append(el('p',label),el('strong',value));return n;}));
- for(const [selector,values] of [['#category',all.map(w=>w.category)],['#author',all.map(author)]]){
-  const select=$(selector),previous=select.value;while(select.options.length>1)select.remove(1);
-  for(const v of [...new Set(values)].sort())select.add(new Option(v,v));select.value=previous;
- }
- const query=$('#search').value.toLowerCase();const filtered=all.filter(w=>(!$('#category').value||w.category===$('#category').value)&&(!$('#author').value||author(w)===$('#author').value)&&(!$('#kind').value||w.kind===$('#kind').value)&&`${w.title} ${(w.tags||[]).join(' ')}`.toLowerCase().includes(query));
- $('#content').replaceChildren(...filtered.map(w=>{const tr=el('tr'),r=ratings.get(w.id.toLowerCase());tr.append(...[w.title,w.category,author(w),w.kind,w.variants.map(v=>`${v.pixelWidth} × ${v.pixelHeight}`).join(', '),r?`${Number(r.average).toFixed(1)} ★ (${r.count})`:'Not rated',downloads.get(w.id.toLowerCase())||0].map(v=>el('td',v)));return tr;}));
- $('#asof').textContent=`${filtered.length} shown · Updated ${new Date(data.asOf).toLocaleTimeString()}`;
- $('#download-note').textContent='* '+data.definitions.downloads;
- const eligible=Number(data.retention?.eligible||0),retained=Number(data.retention?.retained||0);
- $('#retention').textContent=eligible?`${(retained/eligible*100).toFixed(1)}%`:'Not enough data';
- $('#retention-note').textContent=`${retained} returned / ${eligible} eligible. ${data.definitions.retention}`;
- $('#purchases').textContent=data.purchases.status==='connected'?`${data.purchases.units} units (${data.purchases.date})`:'Not connected';
- $('#sales-note').textContent=data.purchases.message+(data.purchases.proceeds?' '+Object.entries(data.purchases.proceeds).map(([currency,value])=>`${currency} ${value.toFixed(2)}`).join(', '):'');
- $('#active').textContent=data.activity.find(r=>r.day===new Date().toISOString().slice(0,10))?.users||0;
- const max=Math.max(1,...data.activity.map(x=>x.users));
- $('#activity').replaceChildren(...data.activity.map(x=>{const n=el('div');n.className='bar';const bar=el('i');bar.style.height=`${120*x.users/max}px`;n.append(el('span',x.users),bar,el('span',x.day.slice(5)));return n;}));
- if(!data.activity.length)$('#activity').textContent='No opted-in activity recorded yet.';
- $('#report-list').replaceChildren(...data.reports.map(r=>{const n=el('div');n.className='report';n.append(el('strong',all.find(w=>w.id.toLowerCase()===r.wallpaper_id)?.title||r.wallpaper_id),el('p',`${r.reason} · ${r.created_at} UTC`),el('p',r.details));const select=el('select');select.setAttribute('aria-label',`Report status: ${r.reason}`);for(const status of ['open','reviewing','resolved','dismissed'])select.add(new Option(status,status));select.value=r.status;select.onchange=async()=>{select.disabled=true;try{const result=await fetch('/api/admin/reports',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:r.id,status:select.value})});if(!result.ok)throw new Error('Report update failed');r.status=select.value;render();}catch(e){select.value=r.status;$('#error').hidden=false;$('#error').textContent=e.message;}finally{select.disabled=false;}};n.append(select);return n;}));
- if(!data.reports.length)$('#report-list').textContent='No reports received.';
+// Aether Observatory. One script, five views, hash-routed. Values from the API are always set as text.
+{
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const el = (tag, props = {}, ...kids) => {
+  const { dataset, style, ...rest } = props;
+  const n = Object.assign(document.createElement(tag), rest);
+  if (dataset) Object.assign(n.dataset, dataset);
+  if (style) Object.assign(n.style, style);
+  n.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
+  return n;
+};
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DPR = Math.min(2, devicePixelRatio || 1);
+const RIBBON = ['#7CC4FF', '#9AA6FF', '#8E5BFF', '#E26BFF', '#FF9E7A'];
+
+let overview = null, subs = null, queueStatus = 'pending', currentId = null, refusing = null;
+let libKind = '';
+
+async function api(path, method = 'GET', payload) {
+  const r = await fetch(path, { method, cache: 'no-store', headers: payload ? { 'Content-Type': 'application/json' } : {}, body: payload ? JSON.stringify(payload) : undefined });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || (r.status === 403 ? 'Sign in with your authorized Cloudflare Access account.' : `Request failed (${r.status})`));
+  return data;
 }
-async function refresh(){ $('#refresh').disabled=true;try{const r=await fetch('/api/admin/overview',{cache:'no-store'});if(!r.ok)throw new Error(r.status===403?'Sign in with your authorized Cloudflare Access account.':'Dashboard unavailable. Check database and Access configuration.');data=await r.json();render();$('#status').textContent='Live catalog and recorded community activity';$('#error').hidden=true;}catch(e){$('#error').hidden=false;$('#error').textContent=e.message;$('#status').textContent='Unable to refresh. Existing data, if any, may be stale.';}finally{$('#refresh').disabled=false;}}
-for(const s of ['#search','#category','#author','#kind'])$(s).addEventListener('input',()=>{if(data)render();});$('#refresh').onclick=refresh;refresh();setInterval(()=>{if(!document.hidden)refresh();},60000);
+const toast = (text, bad = false) => { const t = el('div', { className: `toast${bad ? ' bad' : ''}`, textContent: text }); $('#toasts').append(t); setTimeout(() => t.remove(), 4200); };
+const showError = (text) => { $('#error').hidden = !text; $('#error').textContent = text || ''; };
+
+// ---------- routing ----------
+const VIEWS = ['today', 'review', 'library', 'audience', 'reports'];
+function route() {
+  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
+  for (const v of $$('.view')) v.hidden = v.dataset.view !== view;
+  for (const a of $$('.views a')) a.toggleAttribute('aria-current', a.dataset.view === view), a.dataset.view === view && a.setAttribute('aria-current', 'page');
+  if (view === 'today' || view === 'audience') requestAnimationFrame(drawCharts);
+}
+addEventListener('hashchange', route);
+
+// ---------- ribbon chart (activity as a flowing band of light) ----------
+function ribbonChart(canvas, points, { labels = false, onHover } = {}) {
+  const r = canvas.getBoundingClientRect(); if (!r.width) return;
+  canvas.width = r.width * DPR; canvas.height = r.height * DPR;
+  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, pad = 24 * DPR;
+  ctx.clearRect(0, 0, W, H);
+  if (!points.length) { ctx.fillStyle = '#A4A6CB'; ctx.font = `${14 * DPR}px Bricolage, system-ui`; ctx.fillText('No opted-in activity recorded yet.', pad, H / 2); return; }
+  const max = Math.max(1, ...points.map((p) => p.value));
+  const xy = points.map((p, i) => [pad + (W - 2 * pad) * (points.length === 1 ? .5 : i / (points.length - 1)), H - pad - (H - 2.4 * pad) * p.value / max]);
+  const grad = ctx.createLinearGradient(pad, 0, W - pad, 0); RIBBON.forEach((c, i) => grad.addColorStop(i / 4, c));
+  const curve = () => { ctx.moveTo(...xy[0]); for (let i = 1; i < xy.length; i++) { const [x0, y0] = xy[i - 1], [x1, y1] = xy[i], mx = (x0 + x1) / 2; ctx.bezierCurveTo(mx, y0, mx, y1, x1, y1); } };
+  // glow band
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const [w, a] of [[26, .07], [12, .16], [3.2, .95]]) { ctx.beginPath(); curve(); ctx.strokeStyle = grad; ctx.globalAlpha = a; ctx.lineWidth = w * DPR; ctx.lineCap = 'round'; ctx.stroke(); }
+  ctx.restore();
+  // soft fill to the horizon
+  ctx.beginPath(); curve(); ctx.lineTo(xy.at(-1)[0], H - pad); ctx.lineTo(xy[0][0], H - pad); ctx.closePath();
+  const fill = ctx.createLinearGradient(0, pad, 0, H - pad); fill.addColorStop(0, '#8E5BFF40'); fill.addColorStop(1, '#8E5BFF00'); ctx.fillStyle = fill; ctx.fill();
+  // today's point
+  const [lx, ly] = xy.at(-1); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(lx, ly, 4.5 * DPR, 0, 6.283); ctx.fill();
+  ctx.fillStyle = '#A4A6CB'; ctx.font = `${12 * DPR}px Bricolage, system-ui`;
+  if (labels) for (let i = 0; i < points.length; i += Math.ceil(points.length / 8)) ctx.fillText(points[i].label, xy[i][0] - 14 * DPR, H - 6 * DPR);
+  canvas.onpointermove = (e) => {
+    const x = (e.clientX - r.left) * DPR; let best = 0;
+    xy.forEach((p, i) => { if (Math.abs(p[0] - x) < Math.abs(xy[best][0] - x)) best = i; });
+    onHover?.(points[best]);
+  };
+  canvas.onpointerleave = () => onHover?.(null);
+}
+function activityPoints() { return (overview?.activity || []).map((a) => ({ value: Number(a.users) || 0, label: a.day.slice(5), day: a.day })); }
+function drawCharts() {
+  const pts = activityPoints();
+  const readout = $('#chart-readout');
+  const say = (p) => { readout.textContent = p ? `${p.value} active on ${p.day}` : `Active installations, last ${pts.length || 30} days`; };
+  say(null);
+  if (!$('#view-today').hidden) ribbonChart($('#ribbon-chart'), pts, { onHover: say });
+  $('#audience-caption').textContent ||= 'Hover the ribbon to read a day.';
+  if (!$('#view-audience').hidden) ribbonChart($('#audience-chart'), pts, { labels: true, onHover: (p) => { $('#audience-caption').textContent = p ? `${p.value} opted-in Macs active on ${p.day}` : 'Hover the ribbon to read a day.'; } });
+}
+new ResizeObserver(() => drawCharts()).observe(document.body);
+
+// ---------- Today ----------
+function renderToday() {
+  const hour = new Date().getHours();
+  $('#greeting').textContent = hour < 5 ? 'Still up' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  $('#today-title').textContent = hour >= 18 || hour < 5 ? 'Your engine tonight' : 'Your engine today';
+  const w = overview?.wallpapers || [];
+  const today = new Date().toISOString().slice(0, 10);
+  const active = overview?.activity?.find((a) => a.day === today)?.users || 0;
+  const eligible = Number(overview?.retention?.eligible || 0), retained = Number(overview?.retention?.retained || 0);
+  const downloads = (overview?.downloads || []).reduce((s, d) => s + Number(d.count), 0);
+  const vitals = [['Wallpapers live', w.length], ['Active today', active], ['Day-7 return', eligible ? `${Math.round(retained / eligible * 100)}%` : '—'], ['Downloads', downloads]];
+  $('#vitals').replaceChildren(...vitals.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: String(v) }))));
+  const items = [];
+  const pending = subs?.submissions.filter((s) => s.status === 'pending').length || 0;
+  const waiting = subs?.submissions.filter((s) => s.status === 'approved').length || 0;
+  const open = overview?.reports.filter((r) => r.status === 'open').length || 0;
+  if (pending) items.push(['urgent', `${pending} ${pending === 1 ? 'submission is' : 'submissions are'} waiting for your review`, 'Start review', '#review']);
+  if (open) items.push(['urgent', `${open} open ${open === 1 ? 'report' : 'reports'} from people using the app`, 'Open reports', '#reports']);
+  if (waiting && subs.publishing !== 'on') items.push(['warn', `${waiting} approved ${waiting === 1 ? 'wallpaper waits' : 'wallpapers wait'} for publishing to be turned on`, 'See them', '#review']);
+  if (subs && !subs.emailConfigured) items.push(['warn', 'Email is not set up, so artists will not hear from you', null, null]);
+  if (subs && !subs.storageConnected) items.push(['warn', 'Storage is not connected to this site, so uploads and publishing are off', null, null]);
+  if (!items.length) items.push(['calm', 'All clear. Nothing needs you right now.', null, null]);
+  $('#needs-list').replaceChildren(...items.map(([kind, text, action, href]) => el('li', { className: kind }, el('span', { textContent: text }), action && el('a', { href, textContent: action }))));
+}
+
+// ---------- status bar ----------
+function renderStatus() {
+  if (!subs) return;
+  const on = subs.publishing === 'on';
+  const sw = $('#publishing-toggle'); sw.disabled = false; sw.setAttribute('aria-checked', String(on));
+  sw.title = on ? 'Publishing is on: approving a wallpaper puts it in the app straight away.' : 'Publishing is off: approved wallpapers wait until you turn it on.';
+  const light = (ok, label) => el('span', { className: `light ${ok ? 'ok' : 'warn'}`, title: label, role: 'img', ariaLabel: label });
+  $('#lights').replaceChildren(light(subs.emailConfigured, subs.emailConfigured ? 'Email ready' : 'Email not set up'), light(subs.storageConnected, subs.storageConnected ? 'Storage connected' : 'Storage not connected'));
+  const pending = subs.submissions.filter((s) => s.status === 'pending').length;
+  $('#pending-count').hidden = !pending; $('#pending-count').textContent = pending;
+  const open = overview?.reports.filter((r) => r.status === 'open').length || 0;
+  $('#report-count').hidden = !open; $('#report-count').textContent = open;
+}
+
+// ---------- Review ----------
+const quality = (s) => { const long = Math.max(s.pixelWidth, s.pixelHeight); return long >= 7680 ? '8K' : long >= 5120 ? '5K+' : long >= 3840 ? '4K' : 'below 4K'; };
+const inQueue = () => (subs?.submissions || []).filter((s) => s.status === queueStatus);
+function renderQueue() {
+  for (const b of $$('.queue-tabs button')) b.setAttribute('aria-selected', String(b.dataset.status === queueStatus));
+  const list = inQueue();
+  if (!list.some((s) => s.id === currentId)) currentId = list[0]?.id || null;
+  $('#queue-list').replaceChildren(...(list.length ? list.map((s) => el('li', {}, el('button', { type: 'button', dataset: { id: s.id }, ariaCurrent: String(s.id === currentId), onclick: () => select(s.id) },
+    s.status === 'refused' ? el('span') : el('img', { src: `/api/admin/submissions/${s.id}/thumbnail`, alt: '', loading: 'lazy' }),
+    el('span', {}, el('strong', { textContent: s.title }), el('small', { textContent: `${s.authorName} · ${quality(s)}` }))))) :
+    [el('li', { className: 'empty-list', textContent: queueStatus === 'pending' ? 'No submissions waiting.' : 'Nothing here yet.' })]));
+  renderStage();
+}
+function select(id) { currentId = id; renderQueue(); $(`#queue-list [data-id="${id}"]`)?.focus(); }
+function move(step) { const list = inQueue(), i = list.findIndex((s) => s.id === currentId); if (list.length) select(list[(i + step + list.length) % list.length].id); }
+
+function renderStage() {
+  const s = (subs?.submissions || []).find((x) => x.id === currentId);
+  const screen = $('#screen'), form = $('#inspector');
+  form.hidden = !s;
+  $('#open-original').hidden = !s || s.status === 'refused';
+  if (!s) { screen.replaceChildren(el('p', { className: 'empty', textContent: queueStatus === 'pending' ? 'Nothing waiting for review. New submissions appear here.' : 'Choose a wallpaper from the list.' })); return; }
+  const file = `/api/admin/submissions/${s.id}/file`, thumb = `/api/admin/submissions/${s.id}/thumbnail`;
+  $('#open-original').href = file;
+  screen.replaceChildren(s.status === 'refused' ? el('p', { className: 'empty', textContent: 'The file was deleted after refusal.' })
+    : s.kind === 'Animated' ? el('video', { src: file, poster: thumb, muted: true, loop: true, autoplay: !reduce, playsInline: true, controls: reduce })
+    : el('img', { src: thumb, alt: `Preview of ${s.title}` }));
+  $('#insp-status').textContent = { pending: 'Waiting for review', approved: 'Approved, waiting to publish', published: 'Live in the app', refused: 'Refused' }[s.status];
+  $('#insp-status').className = `pill ${s.status}`;
+  $('#insp-title').textContent = s.title;
+  $('#insp-author').textContent = `by ${s.authorName}`;
+  const f = form.elements, editable = s.status === 'pending';
+  f.title.value = s.title; f.authorName.value = s.authorName; f.tags.value = s.tags.join(', ');
+  f.category.replaceChildren(...subs.categories.map((c) => new Option(c, c, false, c === s.category)));
+  for (const input of [f.title, f.authorName, f.tags, f.category]) input.disabled = !editable;
+  const facts = [['File', `${s.kind === 'Animated' ? 'Video' : 'Still'}, ${s.extension.toUpperCase()}, ${s.pixelWidth} × ${s.pixelHeight} (${quality(s)}), ${(s.byteCount / 1048576).toFixed(1)} MB`],
+    ['Email', s.authorEmail], ['Website', s.authorURL || 'None'], ['AI tools', s.aiTools === 'yes' ? 'Yes' : 'No'],
+    ['Rights', `Confirmed ${s.rightsConfirmedAt} UTC`], ['Sent', `${s.submittedAt} UTC`],
+    ['Emails', `Received: ${s.receivedEmail || '—'}${s.decisionEmail ? `, decision: ${s.decisionEmail}` : ''}`]];
+  if (s.publishedAt) facts.push(['Live since', `${s.publishedAt} UTC`]);
+  $('#insp-facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, k === 'Website' && s.authorURL ? el('a', { href: s.authorURL, target: '_blank', rel: 'noopener noreferrer', textContent: v }) : v)]));
+  $('#insp-note').textContent = s.refusalReason ? `Refusal reason: ${s.refusalReason}` : s.description ? `Note from the artist: ${s.description}` : '';
+  $('#decision').hidden = !editable;
+  $('#approve').firstChild.textContent = subs.publishing === 'on' ? 'Approve and publish ' : 'Approve ';
+}
+function edits() { const f = $('#inspector').elements; return { title: f.title.value, authorName: f.authorName.value, category: f.category.value, tags: f.tags.value.split(',').map((t) => t.trim()).filter(Boolean) }; }
+async function busy(work) {
+  const buttons = $$('#decision button'); buttons.forEach((b) => (b.disabled = true));
+  try { await work(); showError(''); } catch (e) { toast(e.message, true); } finally { buttons.forEach((b) => (b.disabled = false)); }
+}
+$('#save').onclick = () => busy(async () => { await api(`/api/admin/submissions/${currentId}`, 'PATCH', edits()); toast('Changes saved'); await loadSubs(); });
+$('#approve').onclick = () => busy(async () => {
+  const s = subs.submissions.find((x) => x.id === currentId), next = inQueue()[inQueue().findIndex((x) => x.id === currentId) + 1]?.id;
+  await api(`/api/admin/submissions/${s.id}`, 'PATCH', edits());
+  const r = await api(`/api/admin/submissions/${s.id}/approve`, 'POST', {});
+  toast(r.waiting ? `Approved “${s.title}”. It goes live when publishing is on.` : `“${s.title}” is live. The artist has been emailed.`);
+  currentId = next || null; await loadSubs();
+});
+$('#refuse').onclick = () => {
+  refusing = subs.submissions.find((x) => x.id === currentId); if (!refusing) return;
+  $('#refuse-title').textContent = refusing.title; $('#refuse-reason').value = ''; $('#refuse-error').textContent = '';
+  $('#refuse-dialog').showModal(); $('#refuse-reason').focus();
+};
+$('#refuse-cancel').onclick = () => $('#refuse-dialog').close();
+$('#refuse-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const reason = $('#refuse-reason').value.trim();
+  if (reason.length < 5) { $('#refuse-error').textContent = 'Write a reason of at least 5 characters.'; return; }
+  const send = $('#refuse-send'); send.disabled = true;
+  try {
+    const next = inQueue()[inQueue().findIndex((x) => x.id === refusing.id) + 1]?.id;
+    const r = await api(`/api/admin/submissions/${refusing.id}/refuse`, 'POST', { reason });
+    $('#refuse-dialog').close();
+    toast(r.email === 'sent' ? `Refused “${refusing.title}”. The reason was emailed.` : `Refused, but the email was not sent (${r.email}).`, r.email !== 'sent');
+    currentId = next || null; await loadSubs();
+  } catch (err) { $('#refuse-error').textContent = err.message; } finally { send.disabled = false; }
+});
+for (const b of $$('.queue-tabs button')) b.onclick = () => { queueStatus = b.dataset.status; currentId = null; renderQueue(); };
+for (const b of $$('.stage-tools button')) b.onclick = () => {
+  for (const o of $$('.stage-tools button')) o.setAttribute('aria-pressed', String(o === b));
+  $('#device').className = `device ${b.dataset.device}`;
+};
+document.addEventListener('keydown', (e) => {
+  if ($('#view-review').hidden || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'j' || e.key === 'ArrowDown') { move(1); e.preventDefault(); }
+  else if (k === 'k' || e.key === 'ArrowUp') { move(-1); e.preventDefault(); }
+  else if (k === 'a' && !$('#decision').hidden && !$('#approve').disabled) { $('#approve').click(); e.preventDefault(); }
+  else if (k === 'r' && !$('#decision').hidden) { $('#refuse').click(); e.preventDefault(); }
+});
+
+// ---------- publishing switch ----------
+$('#publishing-toggle').onclick = async () => {
+  const turningOn = subs.publishing !== 'on';
+  if (turningOn) {
+    const d = $('#publish-dialog'); d.returnValue = ''; d.showModal();
+    await new Promise((r) => d.addEventListener('close', r, { once: true }));
+    if (d.returnValue !== 'confirm') return;
+  }
+  $('#publishing-toggle').disabled = true;
+  try {
+    let r = await api('/api/admin/settings/publishing', 'PUT', { value: turningOn ? 'on' : 'off' });
+    let published = r.published || 0;
+    while (turningOn && r.remaining > 0 && r.published > 0) { r = await api('/api/admin/submissions/publish', 'POST', {}); published += r.published || 0; }
+    toast(turningOn ? (published ? `Publishing is on. ${published} waiting ${published === 1 ? 'wallpaper is' : 'wallpapers are'} now live.` : 'Publishing is on.') : 'Publishing is off. Approved wallpapers will wait.');
+    if (r.error) toast(r.error, true);
+  } catch (e) { toast(e.message, true); }
+  await loadSubs();
+};
+
+// ---------- Library ----------
+function renderLibrary() {
+  if (!overview) return;
+  const ratings = new Map(overview.ratings.map((x) => [x.wallpaper_id.toLowerCase(), x]));
+  const downloads = new Map(overview.downloads.map((x) => [x.wallpaper_id.toLowerCase(), Number(x.count)]));
+  const all = overview.wallpapers, author = (w) => w.author || 'Aether';
+  const select = $('#category'), previous = select.value;
+  while (select.options.length > 1) select.remove(1);
+  for (const c of [...new Set(all.map((w) => w.category))].sort()) select.add(new Option(c, c));
+  select.value = previous;
+  const q = $('#search').value.toLowerCase(), sort = $('#sort').value;
+  const list = all.filter((w) => (!select.value || w.category === select.value) && (!libKind || w.kind === libKind) && `${w.title} ${(w.tags || []).join(' ')} ${author(w)}`.toLowerCase().includes(q))
+    .map((w) => ({ w, r: ratings.get(w.id.toLowerCase()), d: downloads.get(w.id.toLowerCase()) || 0 }))
+    .sort((a, b) => sort === 'title' ? a.w.title.localeCompare(b.w.title) : sort === 'rating' ? (b.r?.average || 0) - (a.r?.average || 0) : b.d - a.d);
+  $('#library-summary').textContent = `${list.length} of ${all.length} wallpapers · updated ${new Date(overview.asOf).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  $('#tiles').replaceChildren(...list.map(({ w, r, d }) => {
+    const p = w.palette || {}, g = `linear-gradient(135deg, #${p.primary || '1D1947'}, #${p.secondary || '151236'} 60%, #${p.accent || '8E5BFF'})`;
+    const img = el('img', { src: `/api/admin/catalog-thumbnail/${w.id}`, alt: '', loading: 'lazy' });
+    img.onerror = () => img.remove(); // palette gradient stays as the tile
+    return el('li', { className: 'tile', style: { '--g': g } }, img, el('span', { className: 'kind', textContent: w.kind === 'Animated' ? 'Animated' : 'Still' }),
+      el('div', { className: 'info' }, el('strong', { textContent: w.title }),
+        el('small', {}, el('span', { textContent: author(w) }), el('span', { textContent: r ? `★ ${Number(r.average).toFixed(1)} (${r.count})` : 'Not rated' }), el('span', { textContent: `↓ ${d}` }))));
+  }));
+  $('#download-note').textContent = overview.definitions?.downloads || '';
+}
+for (const s of ['#search', '#category', '#sort']) $(s).addEventListener('input', renderLibrary);
+for (const b of $$('.chips button')) b.onclick = () => { libKind = b.dataset.kind; for (const o of $$('.chips button')) o.setAttribute('aria-pressed', String(o === b)); renderLibrary(); };
+
+// ---------- Audience ----------
+function renderAudience() {
+  if (!overview) return;
+  const eligible = Number(overview.retention?.eligible || 0), retained = Number(overview.retention?.retained || 0), share = eligible ? retained / eligible : 0;
+  $('#retention').textContent = eligible ? `${Math.round(share * 100)}%` : '—';
+  $('#gauge-arc').style.strokeDashoffset = String(314 * (1 - share));
+  $('#retention-note').textContent = eligible ? `${retained} of ${eligible} Macs came back a week after first use.` : 'Not enough data yet.';
+  const p = overview.purchases || {};
+  $('#purchases').textContent = p.status === 'connected' ? `${p.units} sold (${p.date})` : 'Not connected';
+  $('#sales-note').textContent = (p.message || '') + (p.proceeds ? ' ' + Object.entries(p.proceeds).map(([c, v]) => `${c} ${Number(v).toFixed(2)}`).join(', ') : '');
+}
+
+// ---------- Reports ----------
+function renderReports() {
+  if (!overview) return;
+  const titles = new Map(overview.wallpapers.map((w) => [w.id.toLowerCase(), w.title]));
+  $('#report-list').replaceChildren(...(overview.reports.length ? overview.reports.map((r) => {
+    const status = el('select', { ariaLabel: `Status of report about ${titles.get(r.wallpaper_id) || r.wallpaper_id}` });
+    for (const [v, label] of [['open', 'Open'], ['reviewing', 'Reviewing'], ['resolved', 'Resolved'], ['dismissed', 'Dismissed']]) status.add(new Option(label, v));
+    status.value = r.status;
+    status.onchange = async () => {
+      status.disabled = true;
+      try { await api('/api/admin/reports', 'PATCH', { id: r.id, status: status.value }); r.status = status.value; toast('Report updated'); renderReports(); renderStatus(); renderToday(); }
+      catch (e) { status.value = r.status; toast(e.message, true); } finally { status.disabled = false; }
+    };
+    return el('li', { className: r.status }, el('strong', { textContent: titles.get(r.wallpaper_id) || r.wallpaper_id }), status,
+      el('p', { textContent: `${r.reason} · ${r.created_at} UTC` }), r.details ? el('p', { textContent: r.details }) : null);
+  }) : [el('li', { className: 'empty-list', textContent: 'No reports received.' })]));
+}
+
+// ---------- loading ----------
+async function loadOverview() {
+  try { overview = await api('/api/admin/overview'); $('#status').textContent = `Live catalog and opted-in activity · updated ${new Date(overview.asOf).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`; showError(''); }
+  catch (e) { showError(e.message); $('#status').textContent = 'Could not refresh. Showing the last data, if any.'; }
+}
+async function loadSubs() {
+  try { subs = await api('/api/admin/submissions'); } catch (e) { showError(e.message); }
+  renderStatus(); renderToday(); if (subs) renderQueue();
+}
+async function refresh() {
+  $('#refresh').disabled = true;
+  await Promise.all([loadOverview(), loadSubs()]);
+  renderStatus(); renderToday(); renderLibrary(); renderAudience(); renderReports(); drawCharts();
+  $('#refresh').disabled = false;
+}
+$('#refresh').onclick = refresh;
+route(); refresh();
+setInterval(() => { if (!document.hidden && !document.querySelector('dialog[open]')) refresh(); }, 60000);
+}

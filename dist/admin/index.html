@@ -1,18 +1,170 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Aether Observatory</title>
-<link rel="icon" href="/assets/aether-monogram.png"><link rel="stylesheet" href="/admin/admin.css?v=5"></head><body>
-<aside><img src="/assets/aether-monogram.png" alt="Aether Monogram"><h1>Aether<br><span>Observatory</span></h1><p>Publisher workspace</p><nav><a href="#overview">Overview</a><a href="#submissions">Submissions <b id="pending-badge" class="badge" hidden></b></a><a href="#library">Content library</a><a href="#audience">Audience</a><a href="#reports">Reports</a></nav><a href="/">Visit website</a></aside>
-<main><header><div><h2>Your engine, in focus.</h2><p id="status" role="status">Connecting to the private dashboard…</p>
-<div class="lights" id="lights" aria-label="Service status"></div></div><button id="refresh">Refresh data</button></header>
-<div id="error" role="alert" hidden></div><section id="overview" class="cards"></section>
-<section id="submissions"><div class="section-head"><h2>Submissions</h2><span id="submission-summary"></span></div>
-<div class="publishing" id="publishing-box"><div><strong>Publishing to the app</strong><p id="publishing-text">Loading…</p></div><button id="publishing-toggle" type="button" disabled>…</button></div>
-<p id="submission-warnings" class="warning" hidden></p>
-<div class="tabs" role="tablist" aria-label="Submission status"><button role="tab" data-status="pending" aria-selected="true">Pending</button><button role="tab" data-status="approved">Approved, waiting</button><button role="tab" data-status="published">Published</button><button role="tab" data-status="refused">Refused</button></div>
-<div id="submission-list" class="submission-list"></div></section>
-<section id="library"><div class="section-head"><h2>Content library</h2><span id="asof"></span></div><div class="filters"><input id="search" aria-label="Search content" placeholder="Search titles or tags"><select id="category" aria-label="Category"><option value="">Every category</option></select><select id="author" aria-label="Author"><option value="">Every author</option></select><select id="kind" aria-label="Media type"><option value="">Still & animated</option><option>Static</option><option>Animated</option></select></div><div class="table-wrap"><table><thead><tr><th>Wallpaper</th><th>Category</th><th>Author</th><th>Type</th><th>Resolution</th><th>Rating</th><th>Downloads*</th></tr></thead><tbody id="content"></tbody></table></div><p id="download-note" class="note"></p></section>
-<section id="audience"><h2>Audience & business</h2><div class="cards"><article><p>Purchases & revenue</p><strong id="purchases">Not connected</strong><p id="sales-note"></p><p>Verified sales are available in <a href="https://appstoreconnect.apple.com/" target="_blank" rel="noopener">App Store Connect</a>. No estimated or device-reported sales are presented here.</p></article><article><p>Day-7 retention</p><strong id="retention">—</strong><p id="retention-note"></p></article><article><p>Active consenting installations</p><strong id="active">—</strong><p>Distinct installations today. Opt-in sample, not total users.</p></article></div><h3>Daily activity · last 30 days</h3><div id="activity" class="activity"></div></section>
-<section id="reports"><h2>Wallpaper reports</h2><p class="note">Reports are private. Resolving a report does not remove or change catalog content.</p><div id="report-list"></div></section>
-</main><dialog id="refuse-dialog"><form method="dialog" id="refuse-form"><h3>Refuse “<span id="refuse-title"></span>”</h3><p>The author receives this reason by email, exactly as written. The file is then deleted.</p><label for="refuse-reason">Reason</label><textarea id="refuse-reason" required minlength="5" maxlength="2000" rows="6" placeholder="e.g. The image contains a company logo. Please send a version without it."></textarea><p id="refuse-error" class="dialog-error" role="alert"></p><div class="dialog-actions"><button value="cancel" type="button" id="refuse-cancel">Cancel</button><button value="send" id="refuse-send" class="danger" type="submit">Refuse and email author</button></div></form></dialog>
-<dialog id="publish-dialog"><form method="dialog"><h3>Turn on publishing?</h3><p>Approved wallpapers will appear in Aether Engine for everyone, and authors get their “your work is live” email.</p><p><strong>Before turning this on,</strong> update the Content Rights answer in App Store Connect to say the app shows third-party content.</p><div class="dialog-actions"><button value="cancel">Cancel</button><button value="confirm" class="primary">I updated it — turn on</button></div></form></dialog>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Aether Observatory</title>
+<link rel="icon" href="/assets/aether-monogram.png">
+<link rel="preload" href="/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/admin/admin.css?v=6">
+</head>
+<body>
+<header class="command">
+  <a class="brand" href="#today" aria-label="Observatory home"><img src="/assets/aether-monogram.png" alt="" width="30" height="30"><span>Observatory</span></a>
+  <nav class="views" aria-label="Views">
+    <a href="#today" data-view="today">Today</a>
+    <a href="#review" data-view="review">Review <b class="count" id="pending-count" hidden></b></a>
+    <a href="#library" data-view="library">Library</a>
+    <a href="#audience" data-view="audience">Audience</a>
+    <a href="#reports" data-view="reports">Reports <b class="count" id="report-count" hidden></b></a>
+  </nav>
+  <div class="controls">
+    <div class="lights" id="lights" aria-label="Service status"></div>
+    <button class="switch" id="publishing-toggle" role="switch" aria-checked="false" disabled>
+      <span class="track"><span class="knob"></span></span><span class="label">Publishing</span>
+    </button>
+    <button class="icon" id="refresh" aria-label="Refresh data" title="Refresh data">↻</button>
+  </div>
+</header>
+
+<div id="error" role="alert" hidden></div>
+
+<main>
+  <!-- Today -->
+  <section class="view" id="view-today" data-view="today" aria-labelledby="today-title">
+    <div class="sky">
+      <div class="sky-copy">
+        <p class="greeting" id="greeting">Good evening</p>
+        <h1 id="today-title">Your engine tonight</h1>
+        <p class="asof" id="status" role="status">Connecting…</p>
+      </div>
+      <div class="sky-chart">
+        <canvas id="ribbon-chart" aria-label="Active installations over the last 30 days"></canvas>
+        <p class="chart-readout" id="chart-readout" aria-live="polite"></p>
+      </div>
+      <dl class="vitals" id="vitals"></dl>
+    </div>
+    <div class="needs">
+      <h2>Needs you</h2>
+      <ul id="needs-list"></ul>
+    </div>
+  </section>
+
+  <!-- Review -->
+  <section class="view" id="view-review" data-view="review" aria-labelledby="review-title" hidden>
+    <h1 class="sr" id="review-title">Review submissions</h1>
+    <div class="workstation">
+      <aside class="queue" aria-label="Submission queue">
+        <div class="queue-tabs" role="tablist" aria-label="Status">
+          <button role="tab" data-status="pending" aria-selected="true">Pending</button>
+          <button role="tab" data-status="approved">Waiting</button>
+          <button role="tab" data-status="published">Live</button>
+          <button role="tab" data-status="refused">Refused</button>
+        </div>
+        <ol id="queue-list"></ol>
+        <p class="keys">J / K move · A approve · R refuse</p>
+      </aside>
+      <div class="stage" id="stage">
+        <div class="stage-tools" role="group" aria-label="Preview on">
+          <button data-device="studio" aria-pressed="true">Studio Display</button>
+          <button data-device="macbook" aria-pressed="false">MacBook</button>
+          <a id="open-original" target="_blank" rel="noopener">Open original</a>
+        </div>
+        <div class="device studio" id="device">
+          <div class="screen" id="screen"><p class="empty">Nothing waiting for review. New submissions appear here.</p></div>
+          <div class="neck"></div><div class="foot"></div>
+        </div>
+      </div>
+      <form class="inspector" id="inspector" hidden>
+        <div class="inspector-head">
+          <span class="pill" id="insp-status"></span>
+          <h2 id="insp-title"></h2>
+          <p id="insp-author"></p>
+        </div>
+        <div class="fields">
+          <label>Title<input name="title" maxlength="100"></label>
+          <label>Author shown in the app<input name="authorName" maxlength="100"></label>
+          <label>Category<select name="category"></select></label>
+          <label>Tags, separated by commas<input name="tags"></label>
+        </div>
+        <dl class="facts" id="insp-facts"></dl>
+        <p class="note" id="insp-note"></p>
+        <div class="decision" id="decision">
+          <button type="button" class="refuse" id="refuse">Refuse <kbd>R</kbd></button>
+          <button type="button" class="save" id="save">Save</button>
+          <button type="button" class="approve" id="approve">Approve <kbd>A</kbd></button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- Library -->
+  <section class="view" id="view-library" data-view="library" aria-labelledby="library-title" hidden>
+    <div class="view-head">
+      <h1 id="library-title">Library</h1>
+      <p id="library-summary"></p>
+    </div>
+    <div class="filters">
+      <input id="search" type="search" placeholder="Search titles, tags or authors" aria-label="Search the library">
+      <select id="category" aria-label="Category"><option value="">All categories</option></select>
+      <div class="chips" role="group" aria-label="Type">
+        <button data-kind="" aria-pressed="true">All</button><button data-kind="Static" aria-pressed="false">Still</button><button data-kind="Animated" aria-pressed="false">Animated</button>
+      </div>
+      <select id="sort" aria-label="Sort">
+        <option value="downloads">Most downloaded</option><option value="rating">Best rated</option><option value="title">Title</option>
+      </select>
+    </div>
+    <ul class="tiles" id="tiles"></ul>
+    <p class="note" id="download-note"></p>
+  </section>
+
+  <!-- Audience -->
+  <section class="view" id="view-audience" data-view="audience" aria-labelledby="audience-title" hidden>
+    <div class="view-head"><h1 id="audience-title">Audience</h1><p>Only Macs that opted in to anonymous statistics are counted.</p></div>
+    <div class="audience">
+      <figure class="big-chart"><canvas id="audience-chart" aria-label="Active installations per day"></canvas><figcaption id="audience-caption"></figcaption></figure>
+      <div class="gauge-card">
+        <div class="gauge-wrap"><svg viewBox="0 0 120 120" class="gauge" aria-hidden="true"><circle cx="60" cy="60" r="50"/><circle cx="60" cy="60" r="50" id="gauge-arc"/></svg>
+        <p class="gauge-value" id="retention">—</p></div>
+        <h2>Day-7 return</h2>
+        <p class="note" id="retention-note"></p>
+      </div>
+      <div class="money">
+        <h2>Support This Art</h2>
+        <p class="big" id="purchases">Not connected</p>
+        <p class="note" id="sales-note"></p>
+        <p class="note">Verified sales live in <a href="https://appstoreconnect.apple.com/" target="_blank" rel="noopener">App Store Connect</a>. Nothing here is estimated.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Reports -->
+  <section class="view" id="view-reports" data-view="reports" aria-labelledby="reports-title" hidden>
+    <div class="view-head"><h1 id="reports-title">Reports</h1><p>Private reports from people using the app.</p></div>
+    <ul class="inbox" id="report-list"></ul>
+  </section>
+</main>
+
+<dialog id="refuse-dialog">
+  <form method="dialog" id="refuse-form">
+    <h3>Refuse “<span id="refuse-title"></span>”</h3>
+    <p>The artist receives this reason by email, exactly as you write it. Their file is then deleted.</p>
+    <label for="refuse-reason">Reason</label>
+    <textarea id="refuse-reason" required minlength="5" maxlength="2000" rows="6" placeholder="For example: The image contains a company logo. Please send a version without it."></textarea>
+    <p id="refuse-error" class="dialog-error" role="alert"></p>
+    <div class="dialog-actions"><button type="button" id="refuse-cancel">Cancel</button><button id="refuse-send" class="refuse" type="submit">Refuse and email the artist</button></div>
+  </form>
+</dialog>
+<dialog id="publish-dialog">
+  <form method="dialog">
+    <h3>Turn on publishing?</h3>
+    <p>Approved wallpapers will appear in Aether Engine for everyone, and artists get their “your work is live” email.</p>
+    <p><strong>First,</strong> change the Content Rights answer in App Store Connect to say the app shows third-party content.</p>
+    <div class="dialog-actions"><button value="cancel">Cancel</button><button value="confirm" class="approve">I’ve updated it. Turn on</button></div>
+  </form>
+</dialog>
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/admin/admin.js" defer></script><script src="/admin/submissions.js?v=5" defer></script></body></html>
+<script src="/admin/admin.js?v=6" defer></script>
+</body>
+</html>

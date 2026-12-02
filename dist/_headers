@@ -8,3 +8,11 @@
 
 /assets/*
   Cache-Control: public, max-age=604800
+
+# Scripts and styles are small; make browsers re-check them so a deploy never pairs new HTML with old code.
+/*.js
+  Cache-Control: public, max-age=0, must-revalidate
+/*.css
+  Cache-Control: public, max-age=0, must-revalidate
+/admin/*
+  Cache-Control: private, no-store

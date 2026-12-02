@@ -14,10 +14,10 @@ test('security headers apply to every page', () => {
 });
 
 test('pages load no inline or third-party scripts (CSP-compatible)', () => {
-  for (const page of ['index', 'support', 'privacy', 'brand', 'copyright', 'content-terms', 'admin/index']) {
+  for (const page of ['index', 'support', 'privacy', 'brand', 'copyright', 'content-terms', 'submit', 'admin/index']) {
     const html = readFileSync(new URL(`../dist/${page}.html`, import.meta.url), 'utf8');
     for (const tag of html.match(/<script[^>]*>/g) || [])
-      assert.match(tag, /src="\/?[a-z/]+\.js"/, `${page}: inline or external script ${tag}`);
+      assert.match(tag, /src="\/?[a-z0-9/]+\.js(\?v=\d+)?"/, `${page}: inline or external script ${tag}`);
   }
 });
 

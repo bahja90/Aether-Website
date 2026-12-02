@@ -1,6 +1,6 @@
 // Author submission form. Everything heavy happens in the browser (fingerprint, size, preview, colours),
 // so the server only stores files and never decodes them.
-import {hashFile} from './sha256.js';
+import {hashFile} from './sha256.js?v=3';
 const $=s=>document.querySelector(s);
 const form=$('#submit-form'), message=$('#message'), progress=$('#progress'), send=$('#send');
 const formats={png:'Static',jpg:'Static',jpeg:'Static',heic:'Static',webp:'Static',mp4:'Animated',mov:'Animated',m4v:'Animated'};

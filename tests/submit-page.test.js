@@ -9,3 +9,8 @@ test('submit page sends the upload token for file, thumbnail and completion',()=
   assert.match(js,/call\(`\/api\/submissions\/\$\{id\}\/complete`,\{\},token\)/);
   assert.match(js,/headers\['X-Upload-Token'\]=token/);
 });
+test('scripts and styles are revalidated on every visit',()=>{
+  const h=readFileSync(new URL('../dist/_headers',import.meta.url),'utf8');
+  assert.match(h,/\/\*\.js\n  Cache-Control: public, max-age=0, must-revalidate/);
+  assert.match(h,/\/\*\.css\n  Cache-Control: public, max-age=0, must-revalidate/);
+});

@@ -210,3 +210,8 @@ body.pointer .glow { opacity: 1; }
 .swatches code { color: #ffffffcc; font-size: .8rem; }
 /* The monogram PNG has a dark margin around its tile; trim it wherever the logo appears */
 .mark img, .get img, .brand-mark { clip-path: inset(4.5% round 22%); }
+
+/* Release notes */
+.page ul { padding-left: 1.2rem; margin: .6rem 0 0; display: grid; gap: .45rem; }
+.page section:target h2 { background: var(--ribbon); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.page section[id] { scroll-margin-top: 5.5rem; }

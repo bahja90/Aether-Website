@@ -30,6 +30,7 @@ Third-party artists submit wallpapers on `aetherart.app/submit.html`. The owner 
 ## Constraints and why
 
 - **Asset URLs use `r2.dev`.** 0.54 trusts only that host. Switch to `cdn.aetherart.app` when 0.54 is retired (see `Packaging/R2_CATALOG.md` in the app repo). 0.55 fetches either host.
+- **Resolution:** at least 3840 × 2160 (4K), landscape or portrait, for stills and videos (owner rule, 2 Dec 2026). Checked in the browser and on the server; the admin card shows 4K / 5K+ / 8K.
 - **File size:** up to 500 MB per file. This is just below the app's 512 MiB catalog asset limit in 0.54 and 0.55; a larger asset would make the app reject the whole catalog. Raising it needs an app update first.
 - **No paid services** (owner rule):
   - Pages Functions accept at most 100 MB per request on the free plan, so uploads are split into 50 MB parts.

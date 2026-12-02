@@ -3,6 +3,7 @@
 const q=s=>document.querySelector(s);
 let state=null, tab='pending', refusing=null;
 const node=(tag,props={},...children)=>{const n=Object.assign(document.createElement(tag),props);n.append(...children.filter(c=>c!==null&&c!==undefined));return n;};
+const quality=s=>{const long=Math.max(s.pixelWidth,s.pixelHeight);return long>=7680?'8K':long>=5120?'5K+':long>=3840?'4K':'below 4K';};
 const showError=text=>{const e=q('#error');e.hidden=!text;e.textContent=text||'';};
 
 async function api(path,method='GET',payload){
@@ -41,7 +42,7 @@ function card(s){
     input('Tags (comma separated, up to 5)',s.tags.join(', '),'tags'),
     node('div',{className:'meta'},
       node('div',{},node('b',{textContent:'Email: '}),s.authorEmail,s.authorURL?' · ':'',s.authorURL?node('a',{href:s.authorURL,target:'_blank',rel:'noopener noreferrer',textContent:s.authorURL}):null),
-      node('div',{},node('b',{textContent:'File: '}),`${s.kind==='Animated'?'Video':'Still'} · ${s.extension.toUpperCase()} · ${s.pixelWidth} × ${s.pixelHeight} · ${(s.byteCount/1048576).toFixed(1)} MB`),
+      node('div',{},node('b',{textContent:'File: '}),`${s.kind==='Animated'?'Video':'Still'} · ${s.extension.toUpperCase()} · ${s.pixelWidth} × ${s.pixelHeight} (${quality(s)}) · ${(s.byteCount/1048576).toFixed(1)} MB`),
       node('div',{},node('b',{textContent:'AI tools used: '}),s.aiTools==='yes'?'Yes':'No',' · ',node('b',{textContent:'Rights confirmed: '}),`${s.rightsConfirmedAt} UTC`),
       node('div',{},node('b',{textContent:'Sent: '}),`${s.submittedAt} UTC`,s.decidedAt?` · Decided ${s.decidedAt} UTC`:'',s.publishedAt?` · Live ${s.publishedAt} UTC`:''),
       node('div',{},node('b',{textContent:'Emails: '}),`received ${s.receivedEmail||'—'}`,s.decisionEmail?` · decision ${s.decisionEmail}`:'')),

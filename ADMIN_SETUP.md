@@ -27,3 +27,7 @@ Zero Trust Free is active. The existing Pages Access application uses the Aether
 Production admin destinations are `aetherart.app/admin`, `aetherart.app/api/admin`, and the corresponding paths on the base pages.dev hostname. Preview subdomains remain protected. The site is configured to fail closed. After production deployment, verify the owner dashboard and unauthenticated API denial again.
 
 Apple sales reporting credentials remain unconfigured. Opt-in app activity starts with the new app version; no historical data was invented. Real codec coverage, Mac UI inspection and App Store privacy updates remain release checks in the app repository.
+
+## Author submissions — 2026-12-02
+
+See `docs/ADR-0001-author-submissions.md`. Production bindings: `SUBMISSIONS` → R2 `aether-submissions` (private), `CATALOG` → R2 `aether-storage`. Migration `0002-submissions.sql` is applied to `aether-community` and `aether-community-preview`. Preview deployments have no R2 bindings, so they cannot publish. Email: Resend domain `aetherart.app` (Ireland region) is verified via `send`/`rsend` CNAMEs, `resend._domainkey` TXT and `_dmarc` (p=none); the owner adds the Pages secret `RESEND_API_KEY`. The publishing switch in the Observatory is **off** until the App Store Content Rights answer is updated.

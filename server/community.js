@@ -1,10 +1,11 @@
 import {requireAdmin} from './access.js';
 import {sales} from './sales.js';
+import {json,hash,limited,body} from './util.js';
+import {publicSubmissions,adminSubmissions} from './submissions.js';
+export {json};
 // Cached custom domain first; the r2.dev development URL stays as a fallback.
 export const catalogURLs=['https://cdn.aetherart.app/catalog.json','https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev/catalog.json'];
 const reasons=['Broken playback','Wrong category or tags','Inappropriate content','Copyright or ownership','Other'];
-export const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),v=>v.toString(16).padStart(2,'0')).join('');
 export async function catalog() {
   let r=null;
   for(const url of catalogURLs){
@@ -21,22 +22,6 @@ export async function catalog() {
   for(const w of data.wallpapers){if(typeof w.id!=='string'||ids.has(w.id)||!['Static','Animated'].includes(w.kind)||typeof w.title!=='string')throw new Error('Invalid catalog');ids.add(w.id);}
   return data.wallpapers;
 }
-async function limited(request,env,scope,limit=60) {
-  if(!env.RATE_LIMIT_SALT)throw new Error('Rate limiting is not configured');
-  const bucket=Math.floor(Date.now()/60000), ip=request.headers.get('CF-Connecting-IP')||'unknown';
-  const key=await hash(`${env.RATE_LIMIT_SALT}:${ip}:${bucket}:${scope}`);
-  const result=await env.DB.prepare('INSERT INTO rate_limits(key,count,expires) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1 RETURNING count').bind(key,(bucket+2)*60).first();
-  if(result.count>limit)return false;
-  await env.DB.prepare('DELETE FROM rate_limits WHERE expires < ?').bind(Math.floor(Date.now()/1000)).run();
-  return true;
-}
-async function body(request){
-  if(!request.headers.get('content-type')?.startsWith('application/json'))throw new Error('JSON required');
-  const reader=request.body?.getReader();if(!reader)throw new Error('Body required');
-  let text='',length=0;const decoder=new TextDecoder();
-  try{for(;;){const {value,done}=await reader.read();if(done)break;length+=value.length;if(length>8192)throw new Error('Body too large');text+=decoder.decode(value,{stream:true});}text+=decoder.decode();}
-  finally {await reader.cancel();}return JSON.parse(text);
-}
 async function client(request,env){
   const key=request.headers.get('X-Aether-Client')||'';
   if(!/^[a-f0-9-]{36,80}$/i.test(key))throw new Error('Client identifier required');
@@ -50,6 +35,7 @@ export async function handle(request,env){
     if(route.startsWith('admin/')){
       try{await requireAdmin(request,env);}catch{return json({error:'Admin sign-in required'},403);}
       if(!env.DB)return json({error:'Database is not configured'},503);
+      if(route.startsWith('admin/submissions')||route.startsWith('admin/settings'))return await adminSubmissions(request,env,route,url);
       if(request.method==='GET'&&route==='admin/overview'){
         const wallpapers=await catalog();
         const [ratings,downloads,reports,activity,retention,purchases]=await Promise.all([
@@ -72,6 +58,7 @@ export async function handle(request,env){
       return json({error:'Not found'},404);
     }
     if(!env.DB)return json({error:'Community service is not configured'},503);
+    if(route==='submissions'||route.startsWith('submissions/'))return await publicSubmissions(request,env,route,url);
     if(!await limited(request,env,'public'))return json({error:'Too many requests. Try again shortly.'},429);
     if(route==='ratings'&&request.method==='GET'){
       const rows=await env.DB.prepare('SELECT wallpaper_id id,ROUND(AVG(stars),2) average,COUNT(*) count FROM ratings GROUP BY wallpaper_id').all();return json({ratings:rows.results});

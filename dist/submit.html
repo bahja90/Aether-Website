@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f5f5fa"><meta name="description" content="Share your still or animated wallpaper with Aether Engine users on the Mac."><title>Submit your wallpaper — Aether Art</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="submit.css"></head><body>
+<header class="nav"><a class="wordmark" href="/" aria-label="Aether Art home"><span class="logo" aria-hidden="true"></span><strong>Aether<span>Art</span></strong></a><nav aria-label="Main navigation"><a href="/#displays">Collection</a><a href="/#experience">Experience</a><a href="support.html">Support</a></nav><a class="small-button" href="/#get">Meet Aether Engine <span>→</span></a></header>
+<main class="page section submit-page"><div class="eyebrow">FOR ARTISTS</div><h1>Share your art<br>with Aether.</h1>
+<p>Send a still or animated wallpaper. We review every submission by hand. When it is approved, it appears in Aether Engine for everyone, credited to you. There is no payment for submissions.</p>
+<form id="submit-form" novalidate>
+<fieldset><legend>About you</legend>
+<label>Your name or artist name<input name="authorName" required minlength="2" maxlength="100" autocomplete="name"></label>
+<label>Email<input name="authorEmail" type="email" required maxlength="254" autocomplete="email"><small>Only used to tell you about your review. Never shown in the app.</small></label>
+<label>Website or portfolio <span class="optional">(optional)</span><input name="authorURL" type="url" maxlength="200" placeholder="https://"></label>
+</fieldset>
+<fieldset><legend>Your wallpaper</legend>
+<label>Title<input name="title" required minlength="2" maxlength="100"></label>
+<label>Category<select name="category" required><option value="">Choose a category</option><option>Abstract</option><option>Animal</option><option>Anime</option><option>Cartoon</option><option>CGI</option><option>Cyberpunk</option><option>Fantasy</option><option>Game</option><option>Girls</option><option>Guys</option><option>Landscape</option><option>Medieval</option><option>Memes</option><option>MMD</option><option>Music</option><option>Nature</option><option>Pixel art</option><option>Relaxing</option><option>Retro</option><option>Sci-Fi</option><option>Sports</option><option>Technology</option><option>Television</option><option>Vehicle</option></select></label>
+<label>Tags <span class="optional">(up to 5, separated by commas)</span><input name="tags" maxlength="230" placeholder="e.g. Night, City, Neon"></label>
+<label>Description <span class="optional">(optional, only for the reviewer)</span><textarea name="description" maxlength="1000" rows="3"></textarea></label>
+<label>Made with AI tools?<select name="aiTools" required><option value="">Choose</option><option value="no">No, made without AI image or video tools</option><option value="yes">Yes, AI tools were used</option></select></label>
+<label class="drop" id="drop">File<input name="file" type="file" required accept=".png,.jpg,.jpeg,.heic,.webp,.mp4,.mov,.m4v,image/png,image/jpeg,image/heic,image/webp,video/mp4,video/quicktime">
+<span>Choose or drop a file: PNG, JPEG, HEIC or WebP image, or MP4/MOV video (H.264 or HEVC). At least 1920 × 1080, up to 95 MB.</span></label>
+<div id="preview" class="preview" hidden><img id="preview-image" alt="Preview of your wallpaper"><p id="file-info"></p></div>
+</fieldset>
+<label class="check"><input name="rights" type="checkbox" required> <span>I made this work, or own all rights to it, and agree to the <a href="content-terms.html" target="_blank">contribution terms</a>. It contains no one else’s copyrighted material, trademarks or real people without permission, and no sexual, violent or hateful content.</span></label>
+<div id="message" role="status" aria-live="polite"></div>
+<progress id="progress" max="100" value="0" hidden></progress>
+<button class="button primary" id="send" type="submit">Send for review <span>→</span></button>
+</form>
+<div id="done" hidden><h2>Thank you!</h2><p id="done-text">Your wallpaper is waiting for review. We sent a confirmation to your email. You will hear from us when the review is done.</p><p><a href="submit.html">Send another wallpaper</a></p></div>
+</main><footer><a class="wordmark" href="/"><span class="logo" aria-hidden="true"></span><strong>Aether<span>Art</span></strong></a><p>Art for your everyday.</p><div><a href="support.html">Support</a><a href="privacy.html">Privacy</a><a href="submit.html">Submit art</a><a href="content-terms.html">Content terms</a><a href="copyright.html">Copyright &amp; reports</a><a href="brand.html">Our identity</a></div><small>© 2026 Mohamed Babiker. Aether Engine.</small></footer><script src="submit.js" defer></script>
+</body></html>

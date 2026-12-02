@@ -1,5 +1,6 @@
 // Author submission form. Everything heavy happens in the browser (fingerprint, size, preview, colours),
 // so the server only stores files and never decodes them.
+import {hashFile} from './sha256.js';
 const $=s=>document.querySelector(s);
 const form=$('#submit-form'), message=$('#message'), progress=$('#progress'), send=$('#send');
 const formats={png:'Static',jpg:'Static',jpeg:'Static',heic:'Static',webp:'Static',mp4:'Animated',mov:'Animated',m4v:'Animated'};
@@ -8,10 +9,6 @@ let prepared=null;
 function say(text,error=false){message.textContent=text;message.className=error?'error':'';}
 const hex=n=>Math.round(n).toString(16).padStart(2,'0').toUpperCase();
 
-async function sha256(file){
-  const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
-  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
-}
 
 function loadImage(url){return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('This browser cannot open the image. Try a PNG or JPEG.'));img.src=url;});}
 function loadVideoFrame(url){
@@ -45,7 +42,7 @@ async function prepare(file){
   if(!file)return;
   const extension=file.name.split('.').pop().toLowerCase(), kind=formats[extension];
   if(!kind)throw new Error('Use a PNG, JPEG, HEIC or WebP image, or an MP4, MOV or M4V video.');
-  if(file.size>95*1024*1024)throw new Error('The file must be smaller than 95 MB.');
+  if(file.size>500*1024*1024)throw new Error(`This file is ${(file.size/1048576).toFixed(0)} MB. The limit is 500 MB — try a shorter loop or a higher-compression export (HEVC for video).`);
   say('Checking your file…');
   const url=URL.createObjectURL(file);
   try{
@@ -53,7 +50,9 @@ async function prepare(file){
     const w=kind==='Static'?source.naturalWidth:source.videoWidth, h=kind==='Static'?source.naturalHeight:source.videoHeight;
     if(Math.max(w,h)<1920||Math.min(w,h)<1080)throw new Error(`This file is ${w} × ${h}. Wallpapers must be at least 1920 × 1080.`);
     const thumb=await thumbnail(source,w,h);
-    prepared={file,extension,kind,pixelWidth:w,pixelHeight:h,palette:palette(source,w,h),thumb,sha256:await sha256(file)};
+    const colours=palette(source,w,h);
+    const sha256=await hashFile(file,p=>say(`Checking your file… ${Math.round(p*100)}%`));
+    prepared={file,extension,kind,pixelWidth:w,pixelHeight:h,palette:colours,thumb,sha256};
     $('#preview-image').src=URL.createObjectURL(thumb);
     $('#file-info').textContent=`${kind==='Static'?'Still image':'Animated video'} · ${w} × ${h} · ${(file.size/1048576).toFixed(1)} MB`;
     $('#preview').hidden=false;say('');
@@ -90,14 +89,21 @@ form.addEventListener('submit',async e=>{
   send.disabled=true;progress.hidden=false;progress.value=0;
   try{
     say('Sending your details…');
-    const {id,token}=await call('/api/submissions',{authorName:f.authorName.value,authorEmail:f.authorEmail.value,authorURL:f.authorURL.value,
+    const {id,token,partSize,parts}=await call('/api/submissions',{authorName:f.authorName.value,authorEmail:f.authorEmail.value,authorURL:f.authorURL.value,
       title:f.title.value,category:f.category.value,tags,description:f.description.value,aiTools:f.aiTools.value,rights:f.rights.checked,
       extension:prepared.extension,byteCount:prepared.file.size,sha256:prepared.sha256,
       pixelWidth:prepared.pixelWidth,pixelHeight:prepared.pixelHeight,palette:prepared.palette});
     say('Uploading your wallpaper…');
-    await put(`/api/submissions/${id}/file`,token,prepared.file,p=>progress.value=Math.round(p*95));
+    for(let n=1;n<=parts;n++){
+      const piece=prepared.file.slice((n-1)*partSize,n*partSize);
+      for(let attempt=1;;attempt++){
+        try{await put(`/api/submissions/${id}/file?part=${n}`,token,piece,p=>{progress.value=Math.round(((n-1+p)/parts)*95);});break;}
+        catch(err){if(attempt>=3)throw err;say(`Connection problem, retrying part ${n} of ${parts}…`);await new Promise(r=>setTimeout(r,2000*attempt));}
+      }
+      say(parts>1?`Uploading your wallpaper… ${n} of ${parts} parts sent`:'Uploading your wallpaper…');
+    }
     await put(`/api/submissions/${id}/thumbnail`,token,prepared.thumb);
-    progress.value=100;
+    progress.value=100;say('Verifying the upload…');
     const result=await call(`/api/submissions/${id}/complete`,{},token);
     form.hidden=true;$('#done').hidden=false;
     if(!result.email)$('#done-text').textContent='Your wallpaper is waiting for review. You will hear from us by email when the review is done.';

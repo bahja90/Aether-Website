@@ -9,7 +9,8 @@ export const FORMATS={
   heic:{kind:'Static',type:'image/heic'},webp:{kind:'Static',type:'image/webp'},
   mp4:{kind:'Animated',type:'video/mp4'},mov:{kind:'Animated',type:'video/quicktime'},m4v:{kind:'Animated',type:'video/x-m4v'}
 };
-export const LIMITS={maxBytes:95*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
+// 500 MB stays below the app's 512 MiB catalog asset limit (RemoteWallpaperCatalog.maximumAssetBytes, 0.54 and 0.55).
+export const LIMITS={maxBytes:500*1024*1024,partSize:50*1024*1024,appMaxBytes:512*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
 // 0.54 trusts only r2.dev for assets; keep new entries there until 0.54 is retired (Packaging/R2_CATALOG.md in the app repo).
 const ASSET_BASE='https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev';
 const CATALOG_KEY='catalog.json';
@@ -35,7 +36,7 @@ export function validateMetadata(b){
   if(description.length>1000)fail('The description can have up to 1,000 characters.');
   const extension=String(b.extension||'').toLowerCase(), format=FORMATS[extension];
   if(!format)fail('Use a PNG, JPEG, HEIC or WebP image, or an MP4, MOV or M4V video.');
-  if(!Number.isInteger(b.byteCount)||b.byteCount<1||b.byteCount>LIMITS.maxBytes)fail('The file must be smaller than 95 MB.');
+  if(!Number.isInteger(b.byteCount)||b.byteCount<1||b.byteCount>LIMITS.maxBytes)fail('The file must be 500 MB or smaller.');
   if(typeof b.sha256!=='string'||!/^[0-9a-f]{64}$/.test(b.sha256))fail('The file fingerprint is missing. Reload the page and try again.');
   const w=b.pixelWidth,h=b.pixelHeight;
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>16384||h>16384)fail('Could not read the image size.');
@@ -61,15 +62,18 @@ export function signatureMatches(extension,bytes){
   }
 }
 
-const fileKey=id=>`submissions/${id}/original`, thumbKey=id=>`submissions/${id}/preview.jpg`;
+const fileKey=id=>`submissions/${id}/original`, thumbKey=id=>`submissions/${id}/preview.jpg`, uploadKey=id=>`submissions/${id}/upload`;
+export const partCount=bytes=>Math.ceil(bytes/LIMITS.partSize);
+const partLength=(bytes,n)=>n<partCount(bytes)?LIMITS.partSize:bytes-(partCount(bytes)-1)*LIMITS.partSize;
 const randomHex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),v=>v.toString(16).padStart(2,'0')).join('');
 const now=()=>new Date().toISOString().replace('T',' ').slice(0,19);
 const sameOrigin=(request,url)=>request.headers.get('origin')===url.origin;
 
 async function cleanupAbandoned(env){
-  const old=await env.DB.prepare("SELECT id FROM submissions WHERE status='uploading' AND created_at < datetime('now','-1 day') LIMIT 10").all();
-  for(const {id} of old.results){
-    await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id)]);
+  const old=await env.DB.prepare("SELECT id,upload_id FROM submissions WHERE status='uploading' AND created_at < datetime('now','-1 day') LIMIT 10").all();
+  for(const {id,upload_id} of old.results){
+    if(upload_id)try{await env.SUBMISSIONS.resumeMultipartUpload(uploadKey(id),upload_id).abort();}catch{}
+    await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id),uploadKey(id)]);
     await env.DB.prepare("DELETE FROM submissions WHERE id=? AND status='uploading'").bind(id).run();
   }
 }
@@ -99,18 +103,22 @@ export async function publicSubmissions(request,env,route,url){
       await env.DB.prepare(`INSERT INTO submissions(id,author_name,author_email,author_url,title,category,tags,description,ai_tools,kind,extension,content_type,byte_count,sha256,pixel_width,pixel_height,palette,upload_token_hash,rights_confirmed_at,ip_hash)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,meta.author_name,meta.author_email,meta.author_url,meta.title,meta.category,JSON.stringify(meta.tags),meta.description,meta.ai_tools,
         meta.kind,meta.extension,meta.content_type,meta.byte_count,meta.sha256,meta.pixel_width,meta.pixel_height,JSON.stringify(meta.palette),await hash(token),now(),ipHash).run();
-      return json({id,token},201);
+      const upload=await env.SUBMISSIONS.createMultipartUpload(uploadKey(id),{httpMetadata:{contentType:meta.content_type}});
+      await env.DB.prepare('UPDATE submissions SET upload_id=? WHERE id=?').bind(upload.uploadId,id).run();
+      return json({id,token,partSize:LIMITS.partSize,parts:partCount(meta.byte_count)},201);
     }
     const match=route.match(/^submissions\/([0-9a-f-]{36})\/(file|thumbnail|complete)$/);
     if(!match)return json({error:'Not found'},404);
     const [,id,action]=match, row=await authorized(request,env,id);
     if(!row)return json({error:'This upload has expired. Reload the page and start again.'},403);
     if(request.method==='PUT'&&action==='file'){
-      if(Number(request.headers.get('content-length'))!==row.byte_count||!request.body)return json({error:'The file size does not match.'},400);
-      try{await env.SUBMISSIONS.put(fileKey(id),request.body,{sha256:row.sha256,httpMetadata:{contentType:row.content_type}});}
-      catch{return json({error:'The upload was damaged on the way. Please try again.'},400);}
-      await env.DB.prepare('UPDATE submissions SET file_received=1 WHERE id=?').bind(id).run();
-      return json({received:true});
+      const n=Number(url.searchParams.get('part')), total=partCount(row.byte_count);
+      if(!Number.isInteger(n)||n<1||n>total)return json({error:'Invalid file part.'},400);
+      if(Number(request.headers.get('content-length'))!==partLength(row.byte_count,n)||!request.body)return json({error:'The file part has the wrong size.'},400);
+      const part=await env.SUBMISSIONS.resumeMultipartUpload(uploadKey(id),row.upload_id).uploadPart(n,request.body);
+      const parts=JSON.parse(row.parts).filter(p=>p.partNumber!==n).concat({partNumber:part.partNumber,etag:part.etag});
+      await env.DB.prepare('UPDATE submissions SET parts=? WHERE id=?').bind(JSON.stringify(parts),id).run();
+      return json({received:n,of:total});
     }
     if(request.method==='PUT'&&action==='thumbnail'){
       const bytes=new Uint8Array(await request.arrayBuffer());
@@ -120,16 +128,25 @@ export async function publicSubmissions(request,env,route,url){
       return json({received:true});
     }
     if(request.method==='POST'&&action==='complete'){
-      if(!row.file_received||!row.thumbnail_received)return json({error:'The upload is not complete yet.'},400);
+      const parts=JSON.parse(row.parts).sort((x,y)=>x.partNumber-y.partNumber);
+      if(!row.thumbnail_received||parts.length!==partCount(row.byte_count))return json({error:'The upload is not complete yet.'},400);
+      const discard=async message=>{
+        await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id),uploadKey(id)]);
+        await env.DB.prepare('DELETE FROM submissions WHERE id=?').bind(id).run();
+        return json({error:message},400);
+      };
+      try{await env.SUBMISSIONS.resumeMultipartUpload(uploadKey(id),row.upload_id).complete(parts);}
+      catch{return discard('The upload could not be assembled. Please try again.');}
+      // R2 checks the whole file against the author's SHA-256 while copying it (no Worker CPU used).
+      try{const assembled=await env.SUBMISSIONS.get(uploadKey(id));
+        await env.SUBMISSIONS.put(fileKey(id),assembled.body,{sha256:row.sha256,httpMetadata:{contentType:row.content_type}});}
+      catch{return discard('The file was damaged during upload. Please try again.');}
+      await env.SUBMISSIONS.delete(uploadKey(id));
       const head=await env.SUBMISSIONS.get(fileKey(id),{range:{offset:0,length:16}});
       const bytes=head?new Uint8Array(await head.arrayBuffer()):new Uint8Array();
-      if(!head||head.size!==row.byte_count||!signatureMatches(row.extension,bytes)){
-        await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id)]);
-        await env.DB.prepare('DELETE FROM submissions WHERE id=?').bind(id).run();
-        return json({error:'The file does not look like a valid image or video.'},400);
-      }
+      if(!head||head.size!==row.byte_count||!signatureMatches(row.extension,bytes))return discard('The file does not look like a valid image or video.');
       const received=await sendEmail(env,{to:row.author_email,...templates.received(row)});
-      await env.DB.prepare("UPDATE submissions SET status='pending',submitted_at=?,received_email=?,upload_token_hash='' WHERE id=?").bind(now(),received,id).run();
+      await env.DB.prepare("UPDATE submissions SET status='pending',file_received=1,submitted_at=?,received_email=?,upload_token_hash='' WHERE id=?").bind(now(),received,id).run();
       if(env.ADMIN_EMAIL)await sendEmail(env,{to:env.ADMIN_EMAIL,...templates.adminNotice(row)});
       return json({status:'pending',email:received==='sent'});
     }
@@ -161,7 +178,7 @@ export function validateEntry(w){
   return typeof w.id==='string'&&w.title.length>0&&w.title.length<=200&&w.collection.length<=200&&(w.author||'').length<=100
     &&w.contentOrigin==='catalog'&&!w.sourceURL&&!w.previewResource&&(w.tags||[]).length<=5&&(w.tags||[]).every(t=>t.length<=40)
     &&a&&hosts.has(host(a.url))&&hosts.has(host(a.thumbnailURL))&&ext(a.thumbnailURL)==='jpg'
-    &&/^[0-9a-f]{64}$/.test(a.sha256)&&Number.isInteger(a.byteCount)&&a.byteCount>0
+    &&/^[0-9a-f]{64}$/.test(a.sha256)&&Number.isInteger(a.byteCount)&&a.byteCount>0&&a.byteCount<=LIMITS.appMaxBytes
     &&w.variants.length>=1&&w.variants.length<=10&&w.variants.every(v=>v.pixelWidth>=1&&v.pixelWidth<=16384&&v.pixelHeight>=1&&v.pixelHeight<=16384)
     &&(w.kind==='Static'?['png','jpg','jpeg','heic','webp']:['mp4','mov','m4v']).includes(ext(a.url));
 }

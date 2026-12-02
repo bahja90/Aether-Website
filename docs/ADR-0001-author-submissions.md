@@ -8,8 +8,13 @@ Third-party artists submit wallpapers on `aetherart.app/submit.html`. The owner 
 
 ## Flow
 
-1. **Form.** Name, email, optional https website, title, category (the app's list), up to 5 tags, an optional note for the reviewer, an AI-tools answer, the file, and a rights confirmation that links to the contribution terms. The browser computes the SHA-256, pixel size, colour palette and a 1280 px JPEG preview, so the server never decodes media (Workers free plan CPU limit).
-2. **Upload.** `POST /api/submissions` validates the metadata and returns a one-time upload token. The file goes to the private R2 bucket `aether-submissions` by `PUT …/file`. R2 checks the SHA-256 while storing. The preview goes up by `PUT …/thumbnail`. `POST …/complete` checks the file's magic bytes. It then marks the submission `pending`, emails the author "received, waiting for review" and emails the owner a notice.
+1. **Form.** Name, email, optional https website, title, category (the app's list), up to 5 tags, an optional note for the reviewer, an AI-tools answer, the file, and a rights confirmation that links to the contribution terms. The browser computes the SHA-256 (incrementally, `dist/sha256.js`, so large files don't exhaust memory), pixel size, colour palette and a 1280 px JPEG preview, so the server never decodes media (Workers free plan CPU limit).
+2. **Upload.** `POST /api/submissions` validates the metadata, opens an R2 multipart upload and returns a one-time token. The file goes to the private bucket `aether-submissions` in 50 MB parts (`PUT …/file?part=n`, retried by the browser up to 3 times). The preview goes up by `PUT …/thumbnail`. `POST …/complete` does three things:
+   - joins the parts;
+   - copies the joined file to its final key with R2's built-in SHA-256 check, which rejects damaged or tampered uploads without Worker CPU;
+   - checks the file's magic bytes.
+
+   It then marks the submission `pending`, emails the author "received, waiting for review" and emails the owner a notice.
 3. **Review.** The owner sees pending items with preview, video playback, all metadata and email delivery status. Title, author name, category and tags can be corrected before deciding.
 4. **Approve.** If publishing is on, the system:
    - copies the file and preview to `aether-storage/community/<slug>-<id>.<ext>` and `…-preview.jpg`;
@@ -25,8 +30,9 @@ Third-party artists submit wallpapers on `aetherart.app/submit.html`. The owner 
 ## Constraints and why
 
 - **Asset URLs use `r2.dev`.** 0.54 trusts only that host. Switch to `cdn.aetherart.app` when 0.54 is retired (see `Packaging/R2_CATALOG.md` in the app repo). 0.55 fetches either host.
+- **File size:** up to 500 MB per file. This is just below the app's 512 MiB catalog asset limit in 0.54 and 0.55; a larger asset would make the app reject the whole catalog. Raising it needs an app update first.
 - **No paid services** (owner rule):
-  - Pages Functions request bodies are capped at 100 MB on the free plan, so files must be under 95 MB.
+  - Pages Functions accept at most 100 MB per request on the free plan, so uploads are split into 50 MB parts.
   - Staging is capped at 3 GB and 100 open submissions, to stay inside R2's 10 GB free storage.
   - Each address can submit 5 times per day, on top of the existing per-minute rate limit.
 - **Email uses Resend's free plan** (100 per day, 3,000 per month; sending pauses at the cap and never bills). Cloudflare Email Sending to arbitrary recipients needs Workers Paid. Without `RESEND_API_KEY`, everything still works and the admin shows "email not configured".

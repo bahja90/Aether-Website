@@ -1,12 +1,16 @@
 import {requireAdmin} from './access.js';
 import {sales} from './sales.js';
-const catalogURL='https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev/catalog.json';
+// Cached custom domain first; the r2.dev development URL stays as a fallback.
+export const catalogURLs=['https://cdn.aetherart.app/catalog.json','https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev/catalog.json'];
 const reasons=['Broken playback','Wrong category or tags','Inappropriate content','Copyright or ownership','Other'];
 export const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),v=>v.toString(16).padStart(2,'0')).join('');
 export async function catalog() {
-  const r=await fetch(catalogURL,{signal:AbortSignal.timeout(10000),cf:{cacheTtl:60}});
-  if(!r.ok)throw new Error('Catalog unavailable');
+  let r=null;
+  for(const url of catalogURLs){
+    try{r=await fetch(url,{signal:AbortSignal.timeout(10000),cf:{cacheTtl:60}});if(r.ok)break;}catch{r=null;}
+  }
+  if(!r||!r.ok)throw new Error('Catalog unavailable');
   const reader=r.body.getReader();let size=0;const chunks=[];
   try {for(;;){const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>5*1024*1024)throw new Error('Catalog too large');chunks.push(value);}}
   finally {await reader.cancel();}

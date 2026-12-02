@@ -1,0 +1,106 @@
+// Author submission form. Everything heavy happens in the browser (fingerprint, size, preview, colours),
+// so the server only stores files and never decodes them.
+const $=s=>document.querySelector(s);
+const form=$('#submit-form'), message=$('#message'), progress=$('#progress'), send=$('#send');
+const formats={png:'Static',jpg:'Static',jpeg:'Static',heic:'Static',webp:'Static',mp4:'Animated',mov:'Animated',m4v:'Animated'};
+let prepared=null;
+
+function say(text,error=false){message.textContent=text;message.className=error?'error':'';}
+const hex=n=>Math.round(n).toString(16).padStart(2,'0').toUpperCase();
+
+async function sha256(file){
+  const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+function loadImage(url){return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('This browser cannot open the image. Try a PNG or JPEG.'));img.src=url;});}
+function loadVideoFrame(url){
+  return new Promise((resolve,reject)=>{
+    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';
+    v.onerror=()=>reject(new Error('This video cannot be played. Export it as an H.264 or HEVC MP4 and try again.'));
+    v.onloadedmetadata=()=>{v.currentTime=Math.min(1,(v.duration||2)/2);};
+    v.onseeked=()=>resolve(v);v.src=url;
+  });
+}
+
+function palette(source,w,h){
+  const c=document.createElement('canvas');c.width=48;c.height=27;const g=c.getContext('2d',{willReadFrequently:true});
+  g.drawImage(source,0,0,w,h,0,0,48,27);const d=g.getImageData(0,0,48,27).data;
+  const avg=(rows)=>{let r=0,gr=0,b=0,n=0;for(let y of rows)for(let x=0;x<48;x++){const i=(y*48+x)*4;r+=d[i];gr+=d[i+1];b+=d[i+2];n++;}return [r/n,gr/n,b/n];};
+  const top=avg([...Array(13).keys()]), bottom=avg([...Array(14).keys()].map(y=>y+13));
+  let best=[128,128,255],score=-1;
+  for(let i=0;i<d.length;i+=4){const mx=Math.max(d[i],d[i+1],d[i+2]),mn=Math.min(d[i],d[i+1],d[i+2]),s=(mx-mn)*(mx/255);if(s>score){score=s;best=[d[i],d[i+1],d[i+2]];}}
+  const toHex=([r,gr,b])=>hex(r)+hex(gr)+hex(b);
+  return {primary:toHex(top),secondary:toHex(bottom),accent:toHex(best)};
+}
+
+function thumbnail(source,w,h){
+  const width=Math.min(1280,w),height=Math.round(h*width/w);
+  const c=document.createElement('canvas');c.width=width;c.height=height;c.getContext('2d').drawImage(source,0,0,w,h,0,0,width,height);
+  return new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(new Error('Could not create a preview.')),'image/jpeg',0.85));
+}
+
+async function prepare(file){
+  prepared=null;$('#preview').hidden=true;
+  if(!file)return;
+  const extension=file.name.split('.').pop().toLowerCase(), kind=formats[extension];
+  if(!kind)throw new Error('Use a PNG, JPEG, HEIC or WebP image, or an MP4, MOV or M4V video.');
+  if(file.size>95*1024*1024)throw new Error('The file must be smaller than 95 MB.');
+  say('Checking your file…');
+  const url=URL.createObjectURL(file);
+  try{
+    const source=kind==='Static'?await loadImage(url):await loadVideoFrame(url);
+    const w=kind==='Static'?source.naturalWidth:source.videoWidth, h=kind==='Static'?source.naturalHeight:source.videoHeight;
+    if(Math.max(w,h)<1920||Math.min(w,h)<1080)throw new Error(`This file is ${w} × ${h}. Wallpapers must be at least 1920 × 1080.`);
+    const thumb=await thumbnail(source,w,h);
+    prepared={file,extension,kind,pixelWidth:w,pixelHeight:h,palette:palette(source,w,h),thumb,sha256:await sha256(file)};
+    $('#preview-image').src=URL.createObjectURL(thumb);
+    $('#file-info').textContent=`${kind==='Static'?'Still image':'Animated video'} · ${w} × ${h} · ${(file.size/1048576).toFixed(1)} MB`;
+    $('#preview').hidden=false;say('');
+  }finally{URL.revokeObjectURL(url);}
+}
+
+function put(path,token,blob,onProgress){
+  return new Promise((resolve,reject)=>{
+    const x=new XMLHttpRequest();x.open('PUT',path);x.setRequestHeader('X-Upload-Token',token);
+    x.upload.onprogress=e=>e.lengthComputable&&onProgress?.(e.loaded/e.total);
+    x.onload=()=>{let data={};try{data=JSON.parse(x.responseText);}catch{}x.status<300?resolve(data):reject(new Error(data.error||'Upload failed. Please try again.'));};
+    x.onerror=()=>reject(new Error('The connection was lost. Please try again.'));x.send(blob);
+  });
+}
+async function call(path,payload){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||{})});
+  const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||'Something went wrong. Please try again.');return data;
+}
+
+const fileInput=form.elements.file;
+fileInput.addEventListener('change',()=>prepare(fileInput.files[0]).catch(e=>{prepared=null;say(e.message,true);}));
+const drop=$('#drop');
+for(const t of ['dragenter','dragover'])drop.addEventListener(t,e=>{e.preventDefault();drop.classList.add('over');});
+for(const t of ['dragleave','drop'])drop.addEventListener(t,()=>drop.classList.remove('over'));
+drop.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.files[0]){fileInput.files=e.dataTransfer.files;fileInput.dispatchEvent(new Event('change'));}});
+
+form.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(!form.reportValidity())return;
+  if(!prepared)return say('Choose a wallpaper file first.',true);
+  const f=form.elements, tags=f.tags.value.split(',').map(t=>t.trim()).filter(Boolean);
+  if(tags.length>5)return say('Use up to 5 tags.',true);
+  send.disabled=true;progress.hidden=false;progress.value=0;
+  try{
+    say('Sending your details…');
+    const {id,token}=await call('/api/submissions',{authorName:f.authorName.value,authorEmail:f.authorEmail.value,authorURL:f.authorURL.value,
+      title:f.title.value,category:f.category.value,tags,description:f.description.value,aiTools:f.aiTools.value,rights:f.rights.checked,
+      extension:prepared.extension,byteCount:prepared.file.size,sha256:prepared.sha256,
+      pixelWidth:prepared.pixelWidth,pixelHeight:prepared.pixelHeight,palette:prepared.palette});
+    say('Uploading your wallpaper…');
+    await put(`/api/submissions/${id}/file`,token,prepared.file,p=>progress.value=Math.round(p*95));
+    await put(`/api/submissions/${id}/thumbnail`,token,prepared.thumb);
+    progress.value=100;
+    const result=await call(`/api/submissions/${id}/complete`,{});
+    form.hidden=true;$('#done').hidden=false;
+    if(!result.email)$('#done-text').textContent='Your wallpaper is waiting for review. You will hear from us by email when the review is done.';
+    $('#done').scrollIntoView({behavior:'smooth'});
+  }catch(err){say(err.message,true);}
+  finally{send.disabled=false;progress.hidden=true;}
+});

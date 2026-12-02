@@ -1,0 +1,296 @@
+// Author submissions: upload → pending review → approve (publish to the catalog) or refuse (with reason).
+// Bindings: DB (D1), SUBMISSIONS (private R2 bucket), CATALOG (public R2 bucket aether-storage).
+import {json,hash,limited,body} from './util.js';
+import {sendEmail,templates} from './email.js';
+
+export const CATEGORIES=['Abstract','Animal','Anime','Cartoon','CGI','Cyberpunk','Fantasy','Game','Girls','Guys','Landscape','Medieval','Memes','MMD','Music','Nature','Pixel art','Relaxing','Retro','Sci-Fi','Sports','Technology','Television','Vehicle'];
+export const FORMATS={
+  png:{kind:'Static',type:'image/png'},jpg:{kind:'Static',type:'image/jpeg'},jpeg:{kind:'Static',type:'image/jpeg'},
+  heic:{kind:'Static',type:'image/heic'},webp:{kind:'Static',type:'image/webp'},
+  mp4:{kind:'Animated',type:'video/mp4'},mov:{kind:'Animated',type:'video/quicktime'},m4v:{kind:'Animated',type:'video/x-m4v'}
+};
+export const LIMITS={maxBytes:95*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
+// 0.54 trusts only r2.dev for assets; keep new entries there until 0.54 is retired (Packaging/R2_CATALOG.md in the app repo).
+const ASSET_BASE='https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev';
+const CATALOG_KEY='catalog.json';
+
+const control=/[\u0000-\u001f\u007f]/;
+const clean=(v,max)=>typeof v==='string'?v.trim().replace(/\s+/g,' ').slice(0,max+1):'';
+class Invalid extends Error{}
+const fail=message=>{throw new Invalid(message);};
+
+export function validateMetadata(b){
+  const author_name=clean(b.authorName,100), title=clean(b.title,100), author_email=clean(b.authorEmail,254).toLowerCase();
+  const description=typeof b.description==='string'?b.description.trim().slice(0,1001):'';
+  const author_url=clean(b.authorURL||'',200);
+  if(author_name.length<2||author_name.length>100||control.test(author_name))fail('Enter your name (2–100 characters).');
+  if(author_email.length>254||!/^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i.test(author_email))fail('Enter a valid email address.');
+  if(author_url){let u;try{u=new URL(author_url);}catch{fail('Enter a full website link starting with https://, or leave it empty.');}
+    if(u.protocol!=='https:'||u.username||u.password)fail('Enter a full website link starting with https://, or leave it empty.');}
+  if(title.length<2||title.length>100||control.test(title))fail('Enter a wallpaper title (2–100 characters).');
+  if(!CATEGORIES.includes(b.category))fail('Choose a category.');
+  if(!Array.isArray(b.tags)||b.tags.length>5)fail('Use up to 5 tags.');
+  const seen=new Set(), tags=b.tags.map(t=>clean(t,40)).filter(t=>t&&!seen.has(t.toLowerCase())&&seen.add(t.toLowerCase()));
+  if(tags.some(t=>t.length>40||control.test(t)))fail('Each tag can have up to 40 characters.');
+  if(description.length>1000)fail('The description can have up to 1,000 characters.');
+  const extension=String(b.extension||'').toLowerCase(), format=FORMATS[extension];
+  if(!format)fail('Use a PNG, JPEG, HEIC or WebP image, or an MP4, MOV or M4V video.');
+  if(!Number.isInteger(b.byteCount)||b.byteCount<1||b.byteCount>LIMITS.maxBytes)fail('The file must be smaller than 95 MB.');
+  if(typeof b.sha256!=='string'||!/^[0-9a-f]{64}$/.test(b.sha256))fail('The file fingerprint is missing. Reload the page and try again.');
+  const w=b.pixelWidth,h=b.pixelHeight;
+  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>16384||h>16384)fail('Could not read the image size.');
+  if(Math.max(w,h)<1920||Math.min(w,h)<1080)fail('Wallpapers must be at least 1920 × 1080 pixels.');
+  const p=b.palette||{};
+  if(!['primary','secondary','accent'].every(k=>/^[0-9A-F]{6}$/i.test(p[k]||'')))fail('Could not read the colours of the file.');
+  if(!['no','yes'].includes(b.aiTools))fail('Tell us whether AI tools were used.');
+  if(b.rights!==true)fail('Confirm that you made this work and may share it.');
+  return {author_name,author_email,author_url,title,category:b.category,tags,description,ai_tools:b.aiTools,kind:format.kind,extension,
+    content_type:format.type,byte_count:b.byteCount,sha256:b.sha256,pixel_width:w,pixel_height:h,
+    palette:{primary:p.primary.toUpperCase(),secondary:p.secondary.toUpperCase(),accent:p.accent.toUpperCase()}};
+}
+
+// Magic-byte check on the stored file, so a renamed file cannot pass as an image or video.
+export function signatureMatches(extension,bytes){
+  const ascii=(from,to)=>String.fromCharCode(...bytes.slice(from,to));
+  switch(extension){
+    case 'png':return bytes[0]===0x89&&ascii(1,4)==='PNG';
+    case 'jpg':case 'jpeg':return bytes[0]===0xFF&&bytes[1]===0xD8&&bytes[2]===0xFF;
+    case 'webp':return ascii(0,4)==='RIFF'&&ascii(8,12)==='WEBP';
+    case 'heic':return ascii(4,8)==='ftyp';
+    default:return ['ftyp','moov','wide','mdat','free','skip'].includes(ascii(4,8));
+  }
+}
+
+const fileKey=id=>`submissions/${id}/original`, thumbKey=id=>`submissions/${id}/preview.jpg`;
+const randomHex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),v=>v.toString(16).padStart(2,'0')).join('');
+const now=()=>new Date().toISOString().replace('T',' ').slice(0,19);
+const sameOrigin=(request,url)=>request.headers.get('origin')===url.origin;
+
+async function cleanupAbandoned(env){
+  const old=await env.DB.prepare("SELECT id FROM submissions WHERE status='uploading' AND created_at < datetime('now','-1 day') LIMIT 10").all();
+  for(const {id} of old.results){
+    await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id)]);
+    await env.DB.prepare("DELETE FROM submissions WHERE id=? AND status='uploading'").bind(id).run();
+  }
+}
+
+async function authorized(request,env,id){
+  const token=request.headers.get('X-Upload-Token')||'';
+  if(!/^[0-9a-f]{64}$/.test(token))return null;
+  const row=await env.DB.prepare('SELECT * FROM submissions WHERE id=?').bind(id).first();
+  return row&&row.status==='uploading'&&row.upload_token_hash===await hash(token)?row:null;
+}
+
+export async function publicSubmissions(request,env,route,url){
+  if(!env.SUBMISSIONS)return json({error:'Submissions are not open yet.'},503);
+  if(!sameOrigin(request,url))return json({error:'Invalid origin'},403);
+  if(!await limited(request,env,'submit',20))return json({error:'Too many requests. Try again in a minute.'},429);
+  try{
+    if(request.method==='POST'&&route==='submissions'){
+      const meta=validateMetadata(await body(request,8192));
+      const ipHash=await hash(`${env.RATE_LIMIT_SALT}:submitter:${request.headers.get('CF-Connecting-IP')||'unknown'}`);
+      await cleanupAbandoned(env);
+      const today=await env.DB.prepare("SELECT COUNT(*) n FROM submissions WHERE ip_hash=? AND created_at > datetime('now','-1 day')").bind(ipHash).first();
+      if(today.n>=LIMITS.perDay)return json({error:'You have reached today’s submission limit. Please try again tomorrow.'},429);
+      const open=await env.DB.prepare("SELECT COUNT(*) n, COALESCE(SUM(byte_count),0) bytes FROM submissions WHERE status IN ('uploading','pending','approved')").first();
+      if(open.n>=LIMITS.openSubmissions||open.bytes+meta.byte_count>LIMITS.stagingBytes)
+        return json({error:'The review queue is full right now. Please try again in a few days.'},503);
+      const id=crypto.randomUUID(), token=randomHex(32);
+      await env.DB.prepare(`INSERT INTO submissions(id,author_name,author_email,author_url,title,category,tags,description,ai_tools,kind,extension,content_type,byte_count,sha256,pixel_width,pixel_height,palette,upload_token_hash,rights_confirmed_at,ip_hash)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,meta.author_name,meta.author_email,meta.author_url,meta.title,meta.category,JSON.stringify(meta.tags),meta.description,meta.ai_tools,
+        meta.kind,meta.extension,meta.content_type,meta.byte_count,meta.sha256,meta.pixel_width,meta.pixel_height,JSON.stringify(meta.palette),await hash(token),now(),ipHash).run();
+      return json({id,token},201);
+    }
+    const match=route.match(/^submissions\/([0-9a-f-]{36})\/(file|thumbnail|complete)$/);
+    if(!match)return json({error:'Not found'},404);
+    const [,id,action]=match, row=await authorized(request,env,id);
+    if(!row)return json({error:'This upload has expired. Reload the page and start again.'},403);
+    if(request.method==='PUT'&&action==='file'){
+      if(Number(request.headers.get('content-length'))!==row.byte_count||!request.body)return json({error:'The file size does not match.'},400);
+      try{await env.SUBMISSIONS.put(fileKey(id),request.body,{sha256:row.sha256,httpMetadata:{contentType:row.content_type}});}
+      catch{return json({error:'The upload was damaged on the way. Please try again.'},400);}
+      await env.DB.prepare('UPDATE submissions SET file_received=1 WHERE id=?').bind(id).run();
+      return json({received:true});
+    }
+    if(request.method==='PUT'&&action==='thumbnail'){
+      const bytes=new Uint8Array(await request.arrayBuffer());
+      if(bytes.length<100||bytes.length>LIMITS.maxThumbnail||!signatureMatches('jpg',bytes))return json({error:'The preview image is invalid.'},400);
+      await env.SUBMISSIONS.put(thumbKey(id),bytes,{httpMetadata:{contentType:'image/jpeg'}});
+      await env.DB.prepare('UPDATE submissions SET thumbnail_received=1 WHERE id=?').bind(id).run();
+      return json({received:true});
+    }
+    if(request.method==='POST'&&action==='complete'){
+      if(!row.file_received||!row.thumbnail_received)return json({error:'The upload is not complete yet.'},400);
+      const head=await env.SUBMISSIONS.get(fileKey(id),{range:{offset:0,length:16}});
+      const bytes=head?new Uint8Array(await head.arrayBuffer()):new Uint8Array();
+      if(!head||head.size!==row.byte_count||!signatureMatches(row.extension,bytes)){
+        await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id)]);
+        await env.DB.prepare('DELETE FROM submissions WHERE id=?').bind(id).run();
+        return json({error:'The file does not look like a valid image or video.'},400);
+      }
+      const received=await sendEmail(env,{to:row.author_email,...templates.received(row)});
+      await env.DB.prepare("UPDATE submissions SET status='pending',submitted_at=?,received_email=?,upload_token_hash='' WHERE id=?").bind(now(),received,id).run();
+      if(env.ADMIN_EMAIL)await sendEmail(env,{to:env.ADMIN_EMAIL,...templates.adminNotice(row)});
+      return json({status:'pending',email:received==='sent'});
+    }
+    return json({error:'Not found'},404);
+  }catch(error){
+    if(error instanceof Invalid)return json({error:error.message},400);
+    if(['JSON required','Body too large','Body required'].includes(error.message))return json({error:error.message},400);
+    throw error;
+  }
+}
+
+// ---------- Publishing ----------
+const slug=v=>v.normalize('NFKD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,48)||'wallpaper';
+
+export function catalogEntry(row,wallpaperID,variantID,base=ASSET_BASE){
+  const stem=`community/${slug(row.title)}-${wallpaperID.slice(0,8).toLowerCase()}`;
+  return {id:wallpaperID,title:row.title,collection:'Community',category:row.category,kind:row.kind,
+    palette:JSON.parse(row.palette),
+    variants:[{id:variantID,pixelWidth:row.pixel_width,pixelHeight:row.pixel_height,label:`${row.pixel_width} × ${row.pixel_height}`}],
+    isFavorite:false,playbackRate:1,contentOrigin:'catalog',
+    remoteAsset:{url:`${base}/${stem}.${row.extension}`,thumbnailURL:`${base}/${stem}-preview.jpg`,sha256:row.sha256,byteCount:row.byte_count},
+    tags:JSON.parse(row.tags),author:row.author_name};
+}
+
+// Mirrors RemoteWallpaperCatalog.validate in the app: one bad entry would hide the whole catalog.
+export function validateEntry(w){
+  const a=w.remoteAsset, ext=u=>u.split('.').pop().toLowerCase(), host=u=>{try{const x=new URL(u);return x.protocol==='https:'&&!x.search&&!x.hash&&!x.port?x.host:'';}catch{return '';}};
+  const hosts=new Set([new URL(ASSET_BASE).host,'cdn.aetherart.app']);
+  return typeof w.id==='string'&&w.title.length>0&&w.title.length<=200&&w.collection.length<=200&&(w.author||'').length<=100
+    &&w.contentOrigin==='catalog'&&!w.sourceURL&&!w.previewResource&&(w.tags||[]).length<=5&&(w.tags||[]).every(t=>t.length<=40)
+    &&a&&hosts.has(host(a.url))&&hosts.has(host(a.thumbnailURL))&&ext(a.thumbnailURL)==='jpg'
+    &&/^[0-9a-f]{64}$/.test(a.sha256)&&Number.isInteger(a.byteCount)&&a.byteCount>0
+    &&w.variants.length>=1&&w.variants.length<=10&&w.variants.every(v=>v.pixelWidth>=1&&v.pixelWidth<=16384&&v.pixelHeight>=1&&v.pixelHeight<=16384)
+    &&(w.kind==='Static'?['png','jpg','jpeg','heic','webp']:['mp4','mov','m4v']).includes(ext(a.url));
+}
+
+async function copyObject(from,fromKey,to,toKey,options={}){
+  const object=await from.get(fromKey);
+  if(!object)throw new Error(`Missing staged file ${fromKey}`);
+  await to.put(toKey,object.body,{httpMetadata:object.httpMetadata,...options});
+}
+
+// Publishes approved submissions into catalog.json, oldest first, a batch per request.
+export async function publishApproved(env){
+  if(!env.CATALOG)throw new Error('The public storage bucket is not connected.');
+  const rows=(await env.DB.prepare("SELECT * FROM submissions WHERE status='approved' ORDER BY decided_at LIMIT ?").bind(LIMITS.batch).all()).results;
+  if(!rows.length)return {published:0,remaining:0};
+  const current=await env.CATALOG.get(CATALOG_KEY);
+  if(!current)throw new Error('catalog.json was not found in the public bucket.');
+  const text=await current.text(), catalog=JSON.parse(text);
+  if(catalog.version!==3||!Array.isArray(catalog.wallpapers))throw new Error('catalog.json has an unexpected format.');
+  const done=[];
+  for(const row of rows){
+    if(catalog.wallpapers.length>=LIMITS.catalogEntries)break;
+    const wallpaperID=row.wallpaper_id||crypto.randomUUID().toUpperCase();
+    const entry=catalogEntry(row,wallpaperID,crypto.randomUUID().toUpperCase());
+    if(!validateEntry(entry))throw new Error(`“${row.title}” failed the catalog check and was not published.`);
+    const path=u=>new URL(u).pathname.slice(1);
+    await copyObject(env.SUBMISSIONS,fileKey(row.id),env.CATALOG,path(entry.remoteAsset.url),{sha256:row.sha256});
+    await copyObject(env.SUBMISSIONS,thumbKey(row.id),env.CATALOG,path(entry.remoteAsset.thumbnailURL));
+    catalog.wallpapers=catalog.wallpapers.filter(w=>w.id!==wallpaperID).concat(entry);
+    done.push({row,entry});
+  }
+  if(!done.length)return {published:0,remaining:rows.length,error:'The catalog is full (1,000 wallpapers).'};
+  // Keep the previous manifest so any publish can be rolled back by copying it back.
+  await env.CATALOG.put(`catalog-backups/catalog-${new Date().toISOString().replace(/[:.]/g,'-')}.json`,text,{httpMetadata:{contentType:'application/json'}});
+  await env.CATALOG.put(CATALOG_KEY,JSON.stringify(catalog,null,1),{httpMetadata:{contentType:'application/json',cacheControl:'public, max-age=60'}});
+  for(const {row,entry} of done){
+    const sent=await sendEmail(env,{to:row.author_email,...templates.live(row)});
+    await env.DB.prepare("UPDATE submissions SET status='published',published_at=?,wallpaper_id=?,public_url=?,decision_email=? WHERE id=?")
+      .bind(now(),entry.id,entry.remoteAsset.url,sent,row.id).run();
+    await env.SUBMISSIONS.delete([fileKey(row.id),thumbKey(row.id)]);
+  }
+  const left=await env.DB.prepare("SELECT COUNT(*) n FROM submissions WHERE status='approved'").first();
+  return {published:done.length,remaining:left.n};
+}
+
+const publishingOn=async env=>(await env.DB.prepare("SELECT value FROM settings WHERE key='publishing'").first())?.value==='on';
+const publicRow=r=>({id:r.id,status:r.status,authorName:r.author_name,authorEmail:r.author_email,authorURL:r.author_url,title:r.title,
+  category:r.category,tags:JSON.parse(r.tags),description:r.description,aiTools:r.ai_tools,rightsConfirmedAt:r.rights_confirmed_at,kind:r.kind,extension:r.extension,byteCount:r.byte_count,
+  pixelWidth:r.pixel_width,pixelHeight:r.pixel_height,refusalReason:r.refusal_reason,wallpaperID:r.wallpaper_id,
+  receivedEmail:r.received_email,decisionEmail:r.decision_email,submittedAt:r.submitted_at,decidedAt:r.decided_at,publishedAt:r.published_at});
+
+function rangeOf(request,size){
+  const m=(request.headers.get('range')||'').match(/^bytes=(\d*)-(\d*)$/);
+  if(!m||(!m[1]&&!m[2]))return null;
+  let start=m[1]?Number(m[1]):Math.max(0,size-Number(m[2])), end=m[1]&&m[2]?Number(m[2]):size-1;
+  end=Math.min(end,size-1);
+  return start<=end?{offset:start,length:end-start+1}:null;
+}
+
+async function media(request,env,row,which){
+  const bucket=row.status==='published'?env.CATALOG:env.SUBMISSIONS;
+  const key=row.status==='published'?new URL(which==='file'?row.public_url:row.public_url.replace(/\.[a-z0-9]+$/,'-preview.jpg')).pathname.slice(1)
+    :(which==='file'?fileKey(row.id):thumbKey(row.id));
+  const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Accept-Ranges':'bytes',
+    'Content-Type':which==='file'?row.content_type:'image/jpeg','Content-Security-Policy':"default-src 'none'; sandbox"};
+  const range=which==='file'?rangeOf(request,row.byte_count):null;
+  const object=await bucket.get(key,range?{range}:{});
+  if(!object)return json({error:'File not found'},404);
+  if(range)return new Response(object.body,{status:206,headers:{...headers,'Content-Length':String(range.length),
+    'Content-Range':`bytes ${range.offset}-${range.offset+range.length-1}/${row.byte_count}`}});
+  return new Response(object.body,{headers:{...headers,'Content-Length':String(object.size)}});
+}
+
+export async function adminSubmissions(request,env,route,url){
+  if(request.method!=='GET'&&!sameOrigin(request,url))return json({error:'Invalid origin'},403);
+  try{
+    if(route==='admin/settings/publishing'&&request.method==='PUT'){
+      const b=await body(request);
+      if(!['on','off'].includes(b.value))return json({error:'Invalid value'},400);
+      await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('publishing',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(b.value).run();
+      return json({publishing:b.value,...(b.value==='on'?await publishApproved(env):{})});
+    }
+    if(route==='admin/submissions/publish'&&request.method==='POST'){
+      if(!await publishingOn(env))return json({error:'Publishing is switched off.'},409);
+      return json(await publishApproved(env));
+    }
+    if(route==='admin/submissions'&&request.method==='GET'){
+      const rows=await env.DB.prepare("SELECT * FROM submissions WHERE status!='uploading' ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, submitted_at DESC LIMIT 300").all();
+      return json({publishing:await publishingOn(env)?'on':'off',emailConfigured:Boolean(env.RESEND_API_KEY),
+        storageConnected:Boolean(env.SUBMISSIONS&&env.CATALOG),categories:CATEGORIES,submissions:rows.results.map(publicRow)});
+    }
+    const m=route.match(/^admin\/submissions\/([0-9a-f-]{36})(?:\/(file|thumbnail|approve|refuse))?$/);
+    if(!m)return json({error:'Not found'},404);
+    const [,id,action]=m;
+    const row=await env.DB.prepare('SELECT * FROM submissions WHERE id=?').bind(id).first();
+    if(!row||row.status==='uploading')return json({error:'Submission not found'},404);
+    if(request.method==='GET'&&(action==='file'||action==='thumbnail')){
+      if(row.status==='refused')return json({error:'The file was deleted after refusal.'},410);
+      return await media(request,env,row,action);
+    }
+    if(row.status!=='pending')return json({error:'This submission has already been reviewed.'},409);
+    if(request.method==='PATCH'&&!action){
+      const b=await body(request);
+      const edited=validateMetadata({authorName:b.authorName??row.author_name,authorEmail:row.author_email,authorURL:row.author_url,
+        title:b.title??row.title,category:b.category??row.category,tags:b.tags??JSON.parse(row.tags),description:b.description??row.description,
+        extension:row.extension,byteCount:row.byte_count,sha256:row.sha256,pixelWidth:row.pixel_width,pixelHeight:row.pixel_height,
+        palette:JSON.parse(row.palette),aiTools:row.ai_tools,rights:true});
+      await env.DB.prepare('UPDATE submissions SET author_name=?,title=?,category=?,tags=?,description=? WHERE id=?')
+        .bind(edited.author_name,edited.title,edited.category,JSON.stringify(edited.tags),edited.description,id).run();
+      return json({updated:true});
+    }
+    if(request.method==='POST'&&action==='approve'){
+      await env.DB.prepare("UPDATE submissions SET status='approved',decided_at=? WHERE id=? AND status='pending'").bind(now(),id).run();
+      if(!await publishingOn(env))return json({status:'approved',waiting:true});
+      const result=await publishApproved(env);
+      return json({status:'published',...result});
+    }
+    if(request.method==='POST'&&action==='refuse'){
+      const b=await body(request,16384), reason=typeof b.reason==='string'?b.reason.trim():'';
+      if(reason.length<5||reason.length>2000)return json({error:'Write a reason between 5 and 2,000 characters.'},400);
+      const sent=await sendEmail(env,{to:row.author_email,...templates.refused(row,reason)});
+      await env.SUBMISSIONS?.delete([fileKey(id),thumbKey(id)]);
+      await env.DB.prepare("UPDATE submissions SET status='refused',refusal_reason=?,decided_at=?,decision_email=? WHERE id=?").bind(reason,now(),sent,id).run();
+      return json({status:'refused',email:sent});
+    }
+    return json({error:'Not found'},404);
+  }catch(error){
+    if(error instanceof Invalid)return json({error:error.message},400);
+    if(['JSON required','Body too large','Body required'].includes(error.message))return json({error:error.message},400);
+    return json({error:error.message||'Publishing failed.'},500);
+  }
+}

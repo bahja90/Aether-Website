@@ -48,7 +48,7 @@ async function prepare(file){
   try{
     const source=kind==='Static'?await loadImage(url):await loadVideoFrame(url);
     const w=kind==='Static'?source.naturalWidth:source.videoWidth, h=kind==='Static'?source.naturalHeight:source.videoHeight;
-    if(Math.max(w,h)<1920||Math.min(w,h)<1080)throw new Error(`This file is ${w} × ${h}. Wallpapers must be at least 1920 × 1080.`);
+    if(Math.max(w,h)<3840||Math.min(w,h)<2160)throw new Error(`This file is ${w} × ${h}. Wallpapers must be at least 3840 × 2160 (4K), for both images and videos.`);
     const thumb=await thumbnail(source,w,h);
     const colours=palette(source,w,h);
     const sha256=await hashFile(file,p=>say(`Checking your file… ${Math.round(p*100)}%`));

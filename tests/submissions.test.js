@@ -4,10 +4,10 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {handle} from '../server/community.js';
-import {validateMetadata,validateEntry,catalogEntry,signatureMatches} from '../server/submissions.js';
+import {validateMetadata,validateEntry,catalogEntry,signatureMatches,LIMITS} from '../server/submissions.js';
 
 const originalFetch=globalThis.fetch;
-function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
   return {sql,prepare(query){const st=sql.prepare(query);const api=args=>({async first(){return st.get(...args)||null;},async all(){return {results:st.all(...args)};},async run(){const r=st.run(...args);return {meta:{changes:r.changes}};}});return {bind:(...a)=>api(a),...api([])};}};}
 
 async function bytesOf(body){
@@ -25,6 +25,13 @@ class Bucket{
     const bytes=options.range?o.bytes.slice(options.range.offset,options.range.offset+options.range.length):o.bytes;
     return {size:o.bytes.length,httpMetadata:o.httpMetadata,body:new Response(bytes).body,async text(){return new TextDecoder().decode(bytes);},async arrayBuffer(){return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length);}};}
   async delete(keys){for(const k of [].concat(keys))this.objects.delete(k);}
+  async createMultipartUpload(key,options={}){const uploadId='u'+Math.random();(this.uploads??=new Map()).set(uploadId,{key,parts:new Map(),httpMetadata:options.httpMetadata});return {uploadId,key};}
+  resumeMultipartUpload(key,uploadId){const bucket=this,u=this.uploads?.get(uploadId);
+    return {async uploadPart(n,body){const bytes=await bytesOf(body);u.parts.set(n,bytes);return {partNumber:n,etag:'e'+n};},
+      async complete(parts){const chunks=parts.map(p=>u.parts.get(p.partNumber));if(chunks.some(c=>!c))throw new Error('missing part');
+        const all=new Uint8Array(chunks.reduce((a,c)=>a+c.length,0));let o=0;for(const c of chunks){all.set(c,o);o+=c.length;}
+        bucket.objects.set(key,{bytes:all,httpMetadata:u.httpMetadata});bucket.uploads.delete(uploadId);},
+      async abort(){bucket.uploads.delete(uploadId);}};}
 }
 
 const ORIGIN='https://aetherart.app';
@@ -66,8 +73,9 @@ function harness(){
 
 async function submit(h,file,extra={}){
   const created=await h.call('submissions','POST',meta(file,extra));assert.equal(created.status,201,await created.clone().text());
-  const {id,token}=await created.json();const t={'X-Upload-Token':token};
-  assert.equal((await h.call(`submissions/${id}/file`,'PUT',file,{...t,'Content-Length':String(file.length),'Content-Type':'image/png'})).status,200);
+  const {id,token,partSize,parts}=await created.json();const t={'X-Upload-Token':token};
+  for(let n=1;n<=parts;n++){const piece=file.slice((n-1)*partSize,n*partSize);
+    assert.equal((await h.call(`submissions/${id}/file?part=${n}`,'PUT',piece,{...t,'Content-Length':String(piece.length)})).status,200);}
   assert.equal((await h.call(`submissions/${id}/thumbnail`,'PUT',jpeg(),{...t,'Content-Type':'image/jpeg'})).status,200);
   return {id,token,complete:()=>h.call(`submissions/${id}/complete`,'POST',{},t)};
 }
@@ -76,7 +84,7 @@ test('metadata validation explains each problem',()=>{
   const file=png(4000);
   assert.deepEqual(validateMetadata(meta(file)).tags,['Sea','Night'],'tags are trimmed and de-duplicated');
   for(const [extra,pattern] of [[{authorEmail:'nope'},/email/],[{pixelWidth:1280,pixelHeight:720},/1920 × 1080/],[{rights:false},/Confirm/],[{aiTools:undefined},/AI tools/],
-    [{extension:'exe'},/PNG/],[{tags:['a','b','c','d','e','f']},/5 tags/],[{category:'Weapons'},/category/],[{authorURL:'javascript:alert(1)'},/https/],[{byteCount:200*1024*1024},/95 MB/]])
+    [{extension:'exe'},/PNG/],[{tags:['a','b','c','d','e','f']},/5 tags/],[{category:'Weapons'},/category/],[{authorURL:'javascript:alert(1)'},/https/],[{byteCount:501*1024*1024},/500 MB/]])
     assert.throws(()=>validateMetadata(meta(file,extra)),pattern);
 });
 
@@ -154,18 +162,24 @@ test('uploads are protected: origin, token, checksum, size, file type, daily lim
     const file=png(2048);
     assert.equal((await h.call('submissions','POST',meta(file),{Origin:'https://evil.example'})).status,403);
     const created=await (await h.call('submissions','POST',meta(file))).json();
-    assert.equal((await h.call(`submissions/${created.id}/file`,'PUT',file,{'X-Upload-Token':'0'.repeat(64),'Content-Length':String(file.length)})).status,403,'wrong token');
-    assert.equal((await h.call(`submissions/${created.id}/file`,'PUT',png(2047),{'X-Upload-Token':created.token,'Content-Length':'2047'})).status,400,'wrong size');
-    const tampered=png(2048);tampered[100]^=1;
-    assert.equal((await h.call(`submissions/${created.id}/file`,'PUT',tampered,{'X-Upload-Token':created.token,'Content-Length':'2048'})).status,400,'checksum mismatch');
+    assert.equal((await h.call(`submissions/${created.id}/file?part=1`,'PUT',file,{'X-Upload-Token':'0'.repeat(64),'Content-Length':String(file.length)})).status,403,'wrong token');
+    assert.equal((await h.call(`submissions/${created.id}/file?part=1`,'PUT',png(2047),{'X-Upload-Token':created.token,'Content-Length':'2047'})).status,400,'wrong size');
+    assert.equal((await h.call(`submissions/${created.id}/file?part=2`,'PUT',file,{'X-Upload-Token':created.token,'Content-Length':'2048'})).status,400,'part out of range');
     assert.equal((await h.call(`submissions/${created.id}/complete`,'POST',{},{'X-Upload-Token':created.token})).status,400,'incomplete upload');
+    // A part damaged in transit: R2 rejects the assembled file because the SHA-256 no longer matches.
+    const tampered=png(2048);tampered[100]^=1;
+    assert.equal((await h.call(`submissions/${created.id}/file?part=1`,'PUT',tampered,{'X-Upload-Token':created.token,'Content-Length':'2048'})).status,200);
+    assert.equal((await h.call(`submissions/${created.id}/thumbnail`,'PUT',jpeg(),{'X-Upload-Token':created.token})).status,200);
+    const damaged=await h.call(`submissions/${created.id}/complete`,'POST',{},{'X-Upload-Token':created.token});
+    assert.equal(damaged.status,400);assert.match((await damaged.json()).error,/damaged/);
+    assert.equal(h.env.SUBMISSIONS.objects.size,0,'damaged upload removed');
 
     const fake=jpeg();const disguised=new Uint8Array(2048);disguised.set(fake);
     const s=await submit(h,disguised);
     assert.equal((await s.complete()).status,400,'JPEG bytes named .png are rejected');
     assert.equal(h.env.DB.sql.prepare('SELECT count(*) n FROM submissions WHERE id=?').get(s.id).n,0);
 
-    for(let i=0;i<4;i++)assert.equal((await h.call('submissions','POST',meta(png(100+i)))).status,201);
+    for(let i=0;i<5;i++)assert.equal((await h.call('submissions','POST',meta(png(100+i)))).status,201);
     assert.equal((await h.call('submissions','POST',meta(png(200)))).status,429,'five per day per address');
 
     assert.equal((await h.call('admin/submissions')).status,403,'admin requires Access');
@@ -186,4 +200,16 @@ test('catalog entries match the app validator',()=>{
   assert.ok(validateEntry(e));assert.match(e.remoteAsset.url,/community\/unicode-title-abcdef12\.mov$/);
   assert.ok(!validateEntry({...e,remoteAsset:{...e.remoteAsset,url:'https://evil.example/x.mov'}}));
   assert.ok(!validateEntry({...e,kind:'Static'}));
+});
+
+test('large files upload in several parts and are reassembled byte for byte',async()=>{
+  const h=harness();await h.init();const original=LIMITS.partSize;LIMITS.partSize=1000;
+  try{
+    const file=png(4500);const s=await submit(h,file);
+    assert.equal((await s.complete()).status,200);
+    const stored=h.env.SUBMISSIONS.objects.get(`submissions/${s.id}/original`);
+    assert.deepEqual(stored.bytes,file);assert.equal(h.env.SUBMISSIONS.objects.has(`submissions/${s.id}/upload`),false,'temporary assembly removed');
+    assert.equal(validateEntry({...catalogEntry({title:'Big',category:'Nature',kind:'Static',extension:'png',palette:'{"primary":"000000","secondary":"000000","accent":"000000"}',
+      pixel_width:7680,pixel_height:4320,sha256:'c'.repeat(64),byte_count:LIMITS.appMaxBytes+1,tags:'[]',author_name:'A'},'ABCDEF12-0000-0000-0000-000000000000','V')}),false,'over the app limit is never published');
+  }finally{LIMITS.partSize=original;globalThis.fetch=originalFetch;}
 });

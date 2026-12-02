@@ -68,8 +68,9 @@ function put(path,token,blob,onProgress){
     x.onerror=()=>reject(new Error('The connection was lost. Please try again.'));x.send(blob);
   });
 }
-async function call(path,payload){
-  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||{})});
+async function call(path,payload,token){
+  const headers={'Content-Type':'application/json'};if(token)headers['X-Upload-Token']=token;
+  const r=await fetch(path,{method:'POST',headers,body:JSON.stringify(payload||{})});
   const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||'Something went wrong. Please try again.');return data;
 }
 
@@ -97,7 +98,7 @@ form.addEventListener('submit',async e=>{
     await put(`/api/submissions/${id}/file`,token,prepared.file,p=>progress.value=Math.round(p*95));
     await put(`/api/submissions/${id}/thumbnail`,token,prepared.thumb);
     progress.value=100;
-    const result=await call(`/api/submissions/${id}/complete`,{});
+    const result=await call(`/api/submissions/${id}/complete`,{},token);
     form.hidden=true;$('#done').hidden=false;
     if(!result.email)$('#done-text').textContent='Your wallpaper is waiting for review. You will hear from us by email when the review is done.';
     $('#done').scrollIntoView({behavior:'smooth'});

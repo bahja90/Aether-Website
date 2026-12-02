@@ -45,3 +45,12 @@ test('Access verifies signatures, expiry and audience; authorized admin overview
   const forged=new Request('https://aetherart.app/admin/',{headers:{'Cf-Access-Jwt-Assertion':(await token()).slice(0,-12)+'AAAAAAAAAAAA'}});await assert.rejects(()=>requireAdmin(forged,e));
  }finally{globalThis.fetch=originalFetch;}
 });
+
+test('catalog prefers the CDN and falls back to r2.dev',async()=>{
+  const {catalog,catalogURLs}=await import('../server/community.js');
+  assert.match(catalogURLs[0],/^https:\/\/cdn\.aetherart\.app\//);
+  const seen=[];
+  globalThis.fetch=async url=>{seen.push(String(url));return String(url).includes('cdn.aetherart.app')?new Response('down',{status:503}):Response.json({version:3,wallpapers:[{id,title:'Test',kind:'Static'}]});};
+  try{const items=await catalog();assert.equal(items.length,1);assert.deepEqual(seen,catalogURLs);}
+  finally{globalThis.fetch=originalFetch;}
+});

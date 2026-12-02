@@ -1,17 +1,32 @@
-.submit-page form{margin-top:36px;display:grid;gap:26px}
-.submit-page fieldset{border:1px solid var(--line);border-radius:20px;padding:22px 24px 8px;margin:0;background:#fff}
-.submit-page legend{font-weight:600;padding:0 8px;font-size:14px}
-.submit-page label{display:grid;gap:7px;font-size:14px;font-weight:550;margin-bottom:18px}
-.submit-page input:not([type=checkbox]),.submit-page select,.submit-page textarea{font:inherit;font-weight:400;font-size:15px;border:1px solid #dcdae6;border-radius:12px;padding:12px 14px;background:#fbfbfd;color:var(--ink)}
-.submit-page input:focus,.submit-page select:focus,.submit-page textarea:focus{outline:3px solid #d9d2f6;border-color:#9b8fd6}
-.submit-page small,.optional{font-weight:400;color:var(--muted);font-size:12px}
-.drop{border:1.5px dashed #c9c4de;border-radius:16px;padding:18px;background:#f6f5fb}
-.drop.over{background:#ece8fb;border-color:#8b7de0}
-.drop span{font-weight:400;font-size:13px;color:var(--muted);line-height:1.6}
-.preview{margin:0 0 18px}.preview img{border-radius:14px;width:100%;max-height:340px;object-fit:cover;background:#111}
-.preview p{font-size:13px;margin:8px 0 0}
-.check{display:flex!important;grid-template-columns:none;align-items:flex-start;gap:12px!important;font-weight:400!important;line-height:1.6}
-.check input{margin-top:5px;width:18px;height:18px;flex-shrink:0}
-#message{font-size:14px;line-height:1.6;min-height:1px}#message.error{color:#b3261e}
-progress{width:100%;height:8px;accent-color:#7770b8}
-.submit-page button[disabled]{opacity:.55;cursor:progress}
+/* Artist submission form, on the night stage */
+.submit-page { width: min(820px, 100% - 3rem); }
+.submit-page form { margin-top: 2.6rem; display: grid; gap: 1.6rem; }
+.submit-page fieldset { border: 0; border-radius: var(--radius-l); padding: 1.6rem 1.6rem .4rem; margin: 0; background: #ffffff08; box-shadow: inset 0 0 0 1px #ffffff14; }
+.submit-page legend { float: left; width: 100%; padding: 0 0 1.1rem; font: 650 1.25rem "Bricolage", system-ui, sans-serif; color: #fff; letter-spacing: -.01em; }
+.submit-page label { display: grid; gap: .45rem; font-size: .95rem; font-weight: 550; color: #fff; margin-bottom: 1.2rem; clear: both; }
+.submit-page input:not([type=checkbox]), .submit-page select, .submit-page textarea {
+  font: 400 1rem "Bricolage", system-ui, sans-serif; color: #fff; background: #0E0C24; border: 1px solid #ffffff22; border-radius: 12px; padding: .8rem .95rem;
+  transition: border-color .2s, box-shadow .2s;
+}
+.submit-page select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, #A7A8CC 50%), linear-gradient(135deg, #A7A8CC 50%, transparent 50%); background-position: calc(100% - 20px) 55%, calc(100% - 15px) 55%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 2.4rem; }
+.submit-page input:focus, .submit-page select:focus, .submit-page textarea:focus { outline: none; border-color: var(--peri); box-shadow: 0 0 0 4px #9AA6FF33; }
+.submit-page small, .optional { font-weight: 400; color: var(--muted-dark); font-size: .82rem; }
+.drop { border: 1.5px dashed #9AA6FF66; border-radius: var(--radius-m); padding: 1.2rem; background: #9AA6FF0d; transition: background .2s, border-color .2s; }
+.drop.over { background: #E26BFF1f; border-color: var(--orchid); }
+.drop span { font-weight: 400; font-size: .9rem; color: var(--muted-dark); line-height: 1.6; }
+.drop input[type=file] { border: 0 !important; background: transparent !important; padding: 0 !important; color: var(--text-dark); }
+.preview { margin: 0 0 1.2rem; }
+.preview img { border-radius: var(--radius-m); width: 100%; max-height: 360px; object-fit: cover; background: #000; box-shadow: 0 30px 70px -40px var(--violet); }
+.preview p { font-size: .9rem; margin-top: .6rem; color: var(--muted-dark); }
+.check { display: flex !important; align-items: flex-start; gap: .8rem !important; font-weight: 400 !important; line-height: 1.6; color: var(--text-dark) !important; }
+.check input { margin-top: .3rem; width: 1.15rem; height: 1.15rem; flex-shrink: 0; accent-color: var(--violet); }
+#message { font-size: .95rem; line-height: 1.6; min-height: 1px; color: var(--text-dark); }
+#message.error { color: #FFB4A6; }
+progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 99px; overflow: hidden; background: #ffffff14; }
+progress::-webkit-progress-bar { background: #ffffff14; }
+progress::-webkit-progress-value { background: var(--ribbon); }
+progress::-moz-progress-bar { background: var(--ribbon); }
+.submit-page #send { justify-self: start; }
+.submit-page #send[disabled] { opacity: .55; cursor: progress; }
+#done { margin-top: 2.4rem; padding: 2rem; border-radius: var(--radius-l); background: #6EE7A814; box-shadow: inset 0 0 0 1px #6EE7A855; }
+#done h2 { margin-top: 0; }

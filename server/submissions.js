@@ -10,7 +10,7 @@ export const FORMATS={
   mp4:{kind:'Animated',type:'video/mp4'},mov:{kind:'Animated',type:'video/quicktime'},m4v:{kind:'Animated',type:'video/x-m4v'}
 };
 // 500 MB stays below the app's 512 MiB catalog asset limit (RemoteWallpaperCatalog.maximumAssetBytes, 0.54 and 0.55).
-export const LIMITS={maxBytes:500*1024*1024,partSize:50*1024*1024,appMaxBytes:512*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
+export const LIMITS={minLong:3840,minShort:2160,maxBytes:500*1024*1024,partSize:50*1024*1024,appMaxBytes:512*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
 // 0.54 trusts only r2.dev for assets; keep new entries there until 0.54 is retired (Packaging/R2_CATALOG.md in the app repo).
 const ASSET_BASE='https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev';
 const CATALOG_KEY='catalog.json';
@@ -40,7 +40,8 @@ export function validateMetadata(b){
   if(typeof b.sha256!=='string'||!/^[0-9a-f]{64}$/.test(b.sha256))fail('The file fingerprint is missing. Reload the page and try again.');
   const w=b.pixelWidth,h=b.pixelHeight;
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>16384||h>16384)fail('Could not read the image size.');
-  if(Math.max(w,h)<1920||Math.min(w,h)<1080)fail('Wallpapers must be at least 1920 × 1080 pixels.');
+  // Owner rule (Dec 2026): community wallpapers are 4K or higher, landscape or portrait.
+  if(Math.max(w,h)<LIMITS.minLong||Math.min(w,h)<LIMITS.minShort)fail(`This file is ${w} × ${h}. Wallpapers must be at least 3840 × 2160 (4K).`);
   const p=b.palette||{};
   if(!['primary','secondary','accent'].every(k=>/^[0-9A-F]{6}$/i.test(p[k]||'')))fail('Could not read the colours of the file.');
   if(!['no','yes'].includes(b.aiTools))fail('Tell us whether AI tools were used.');

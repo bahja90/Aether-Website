@@ -50,6 +50,18 @@ export async function handle(request,env){
           purchases,
           definitions:{downloads:'Consenting installations downloading a wallpaper per UTC day; repeat downloads that day are deduplicated. Not total R2 requests.',retention:'Day-7 return among consenting installations, counted from first observed active day. Not all users.'}});
       }
+      const thumb=route.match(/^admin\/catalog-thumbnail\/([A-Za-z0-9-]{1,80})$/);
+      if(request.method==='GET'&&thumb){
+        // Same-origin proxy so the admin CSP can stay img-src 'self'. Only catalog hosts, only JPEG previews.
+        const w=(await catalog()).find(x=>x.id.toLowerCase()===thumb[1].toLowerCase());
+        const src=w?.remoteAsset?.thumbnailURL;
+        const hosts=new Set(catalogURLs.map(u=>new URL(u).host));
+        let u=null;try{u=new URL(src);}catch{}
+        if(!u||u.protocol!=='https:'||!hosts.has(u.host)||!u.pathname.toLowerCase().endsWith('.jpg'))return json({error:'Not found'},404);
+        const r=await fetch(u,{signal:AbortSignal.timeout(10000),cf:{cacheTtl:3600}});
+        if(!r.ok)return json({error:'Not found'},404);
+        return new Response(r.body,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff'}});
+      }
       if(request.method==='PATCH'&&route==='admin/reports'){
         if(request.headers.get('origin')!==url.origin)return json({error:'Invalid origin'},403);
         const b=await body(request);if(!['open','reviewing','resolved','dismissed'].includes(b.status)||typeof b.id!=='string')return json({error:'Invalid report'},400);

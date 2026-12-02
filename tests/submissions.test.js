@@ -83,7 +83,7 @@ async function submit(h,file,extra={}){
 test('metadata validation explains each problem',()=>{
   const file=png(4000);
   assert.deepEqual(validateMetadata(meta(file)).tags,['Sea','Night'],'tags are trimmed and de-duplicated');
-  for(const [extra,pattern] of [[{authorEmail:'nope'},/email/],[{pixelWidth:1280,pixelHeight:720},/1920 × 1080/],[{rights:false},/Confirm/],[{aiTools:undefined},/AI tools/],
+  for(const [extra,pattern] of [[{authorEmail:'nope'},/email/],[{pixelWidth:2560,pixelHeight:1440},/3840 × 2160/],[{pixelWidth:3840,pixelHeight:2000},/4K/],[{rights:false},/Confirm/],[{aiTools:undefined},/AI tools/],
     [{extension:'exe'},/PNG/],[{tags:['a','b','c','d','e','f']},/5 tags/],[{category:'Weapons'},/category/],[{authorURL:'javascript:alert(1)'},/https/],[{byteCount:501*1024*1024},/500 MB/]])
     assert.throws(()=>validateMetadata(meta(file,extra)),pattern);
 });

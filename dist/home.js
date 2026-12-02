@@ -106,7 +106,8 @@
     const size = () => {
       const r = canvas.getBoundingClientRect();
       canvas.width = Math.max(1, Math.round(r.width * DPR)); canvas.height = Math.max(1, Math.round(r.height * DPR));
-      if (reduce) draw(ctx, canvas.width, canvas.height, 12);
+      // Always paint one frame right away, so the stage is never empty before animation starts.
+      draw(ctx, canvas.width, canvas.height, reduce ? 12 : (performance.now() - start) / 1000);
     };
     const loop = (now) => {
       raf = 0;

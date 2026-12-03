@@ -120,6 +120,28 @@ section { scroll-margin-top: 5rem; }
 .screen-tile.dragging { cursor: grabbing; background: #E26BFF55; box-shadow: 0 10px 30px -10px #E26BFF; }
 .span-demo canvas { width: 100%; height: clamp(260px, 30vw, 420px); display: block; }
 
+/* Living Scenes demo: the picture is the stage, the controls stay quiet */
+.scenes { width: var(--page); margin: 0 auto; padding: clamp(5rem, 12vh, 9rem) 0 0; }
+.scene-play { margin-top: 3rem; display: grid; grid-template-columns: minmax(0, 8fr) minmax(15rem, 4fr); gap: 2rem; align-items: start; }
+.scene-stage { margin: 0; position: relative; }
+.scene-stage img, .scene-stage canvas { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; border-radius: var(--radius-m); }
+.scene-stage img { object-fit: cover; box-shadow: 0 30px 80px -40px var(--orchid); }
+.scene-stage canvas { position: absolute; inset: 0 0 auto 0; }
+.scene-stage figcaption { font-size: .85rem; color: var(--muted-dark); margin-top: .6rem; }
+.scene-controls { display: grid; gap: 1.8rem; }
+.scene-controls fieldset { border: 0; padding: 0; margin: 0; }
+.scene-controls legend { font-weight: 600; color: #fff; margin-bottom: .7rem; padding: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+.chips button {
+  font: 500 .95rem "Bricolage", system-ui, sans-serif; color: var(--text-dark); cursor: pointer;
+  padding: .5rem .9rem; border-radius: 999px; border: 0; background: #ffffff0a; box-shadow: inset 0 0 0 1px #ffffff1c;
+  transition: background .2s, box-shadow .2s, color .2s;
+}
+.chips button:hover { background: #ffffff14; color: #fff; }
+.chips button[aria-pressed="true"], .chips button[aria-checked="true"] { color: #fff; background: #E26BFF1f; box-shadow: inset 0 0 0 1.5px var(--orchid); }
+.scene-note { color: var(--muted-dark); font-size: .95rem; }
+.scene-note a { color: #fff; text-decoration-color: var(--orchid); text-underline-offset: .25em; }
+
 /* Pause demo and facts */
 .pause-demo { margin-top: 3rem; display: grid; grid-template-columns: minmax(0, 7fr) minmax(14rem, 4fr); gap: 2rem; align-items: center; }
 .desk { position: relative; }
@@ -183,7 +205,7 @@ body.pointer .glow { opacity: 1; }
 @media (max-width: 900px) {
   .hero-copy { grid-template-columns: 1fr; }
   .bar nav { display: none; }
-  .morph, .span-demo, .pause-demo { grid-template-columns: 1fr; }
+  .morph, .span-demo, .pause-demo, .scene-play { grid-template-columns: 1fr; }
   .device-picker { grid-template-columns: repeat(3, 1fr); }
   .device-picker button { text-align: center; padding: .6rem .4rem; font-size: .9rem; }
   .device-picker button[aria-checked="true"] { box-shadow: inset 0 -3px 0 var(--orchid); }

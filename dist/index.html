@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0E0C24">
 <link rel="icon" href="assets/aether-monogram.png">
 <link rel="preload" href="fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="site.css?v=2">
+<link rel="stylesheet" href="site.css?v=3">
 </head>
 <body class="home">
 <a class="skip" href="#main">Skip to content</a>
@@ -17,6 +17,7 @@
   <nav aria-label="Main">
     <a href="#every-mac">Every Mac</a>
     <a href="#displays">Multiple displays</a>
+    <a href="#scenes">Living Scenes</a>
     <a href="#engine">The engine</a>
     <a href="submit.html">For artists</a>
     <a href="support.html">Support</a>
@@ -78,6 +79,43 @@
     </div>
   </section>
 
+  <section class="scenes" id="scenes" aria-labelledby="scenes-title">
+    <div class="intro">
+      <h2 id="scenes-title">Snowfall, light and a clock, on any wallpaper.</h2>
+      <p>Add falling snow, fireflies or soft fog to a picture or a video, and put a clock in your own style on top. A trail of light follows your pointer across the desktop. Try it here.</p>
+    </div>
+    <div class="scene-play">
+      <figure class="scene-stage">
+        <img src="assets/sakura-sanctuary.jpg" alt="Sakura Sanctuary, a temple under cherry blossoms" width="1280" height="720" loading="lazy">
+        <canvas id="scene-live" aria-hidden="true"></canvas>
+        <figcaption>Move your pointer over the picture. In the app, every effect is drawn on your Mac’s graphics chip.</figcaption>
+      </figure>
+      <div class="scene-controls">
+        <fieldset>
+          <legend>Atmosphere</legend>
+          <div class="chips" data-effects>
+            <button type="button" aria-pressed="true" data-effect="Fireflies">Fireflies</button>
+            <button type="button" aria-pressed="false" data-effect="Snow">Snow</button>
+            <button type="button" aria-pressed="false" data-effect="Rain">Rain</button>
+            <button type="button" aria-pressed="false" data-effect="Embers">Embers</button>
+            <button type="button" aria-pressed="true" data-effect="Light Rays">Light rays</button>
+            <button type="button" aria-pressed="false" data-effect="Fog">Fog</button>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Clock</legend>
+          <div class="chips" role="radiogroup" aria-label="Clock style" data-clocks>
+            <button type="button" role="radio" aria-checked="true" data-clock="Thin" data-color="Warm White">Thin</button>
+            <button type="button" role="radio" aria-checked="false" data-clock="Bold Aurora" data-color="Aurora">Aurora</button>
+            <button type="button" role="radio" aria-checked="false" data-clock="Editorial" data-color="Gold">Editorial</button>
+            <button type="button" role="radio" aria-checked="false" data-clock="">Off</button>
+          </div>
+        </fieldset>
+        <p class="scene-note">Artists can share a picture with its effects and clock as one Scene. <a href="scenes.html">How Scenes work</a></p>
+      </div>
+    </div>
+  </section>
+
   <section class="engine" id="engine" aria-labelledby="engine-title">
     <div class="intro">
       <h2 id="engine-title">Quiet when you need your Mac.</h2>
@@ -91,15 +129,19 @@
       <div class="switches" role="group" aria-label="Try what pauses Aether">
         <button aria-pressed="false" data-pause="Paused for a full-screen app">Open a full-screen app</button>
         <button aria-pressed="false" data-pause="Paused to save battery">Unplug the power</button>
+        <button aria-pressed="false" data-pause="Paused while a window covers the desktop">Fill the screen with a window</button>
         <button aria-pressed="false" data-pause="Paused for 1 hour">Pause for an hour</button>
       </div>
     </div>
     <ul class="facts">
-      <li><h3>Every display, its own choice</h3><p>A different wallpaper, crop and speed per screen — or one image spread across all of them.</p></li>
-      <li><h3>Try before you apply</h3><p>See a wallpaper on your desktop for 15 seconds, then keep it or go back. Undo any change.</p></li>
-      <li><h3>Keys that work everywhere</h3><p><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>→</kbd> moves to the next wallpaper from any app. Shortcuts and Siri work too.</p></li>
-      <li><h3>Atmosphere on top</h3><p>Layer fog, snow or embers over still artwork, or let a scene react to the music you play.</p></li>
-      <li><h3>Playlists and schedules</h3><p>Rotate favourites, change wallpapers between day and night, and give a newly connected display a wallpaper automatically.</p></li>
+      <li><h3>Every display, its own choice</h3><p>A different wallpaper, crop, clock and speed per screen, or one image spread across all of them.</p></li>
+      <li><h3>Try before you apply</h3><p>See a wallpaper on your desktop for 15 seconds, then keep it or go back. Press Space to preview any wallpaper full screen.</p></li>
+      <li><h3>Keys that work everywhere</h3><p><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>→</kbd> moves to the next wallpaper from any app. Shortcuts, Siri and a desktop widget work too.</p></li>
+      <li><h3>From dawn to night</h3><p>Different wallpapers for dawn, day, dusk and night, a wallpaper for each Focus, and gentle transitions between them.</p></li>
+      <li><h3>Playlists and schedules</h3><p>Rotate favourites, run a screen saver mode after a few minutes away, and give a newly connected display a wallpaper automatically.</p></li>
+      <li><h3>Find it by colour</h3><p>Browse collections, search by colour or name, and pick several wallpapers at once to favourite or add to a playlist.</p></li>
+      <li><h3>Your settings, backed up</h3><p>Save favourites, playlists and settings to a file, or keep them in step on your Macs with iCloud. Both are optional.</p></li>
+      <li><h3>In your language</h3><p>English, German, Arabic, French, Spanish, Turkish and Japanese, following your Mac’s settings.</p></li>
       <li><h3>Your files stay yours</h3><p>No account. Your own images and videos never leave your Mac, and diagnostics use anonymous identifiers.</p></li>
     </ul>
   </section>
@@ -107,7 +149,7 @@
   <section class="artists" aria-labelledby="artists-title">
     <div>
       <h2 id="artists-title">Made something beautiful?</h2>
-      <p>Artists can send 4K stills and animated wallpapers. We review every submission by hand and credit you by name in the app.</p>
+      <p>Artists can send 4K stills, animated wallpapers and Scenes with their own effects and clock. We review every submission by hand and credit you by name in the app.</p>
       <a class="button ghost" href="submit.html">Submit your art</a>
     </div>
   </section>
@@ -125,12 +167,13 @@
 <footer class="foot">
   <a class="mark" href="/"><img src="assets/aether-monogram.png" alt="" width="22" height="22"><span>Aether Engine</span></a>
   <nav aria-label="Footer">
-    <a href="support.html">Support</a><a href="changelog.html">Release notes</a><a href="privacy.html">Privacy</a><a href="submit.html">Submit art</a>
+    <a href="support.html">Support</a><a href="changelog.html">Release notes</a><a href="privacy.html">Privacy</a><a href="submit.html">Submit art</a><a href="scenes.html">Make a Scene</a>
     <a href="content-terms.html">Content terms</a><a href="copyright.html">Copyright and reports</a><a href="brand.html">Our identity</a>
   </nav>
   <p>© 2026 Mohamed Babiker. Mac, MacBook Air, MacBook Pro, iMac, Studio Display and Pro Display XDR are trademarks of Apple Inc. Device drawings are illustrations.</p>
 </footer>
 <div class="glow" aria-hidden="true"></div>
 <script src="home.js?v=2" defer></script>
+<script type="module" src="home-scenes.js?v=1"></script>
 </body>
 </html>

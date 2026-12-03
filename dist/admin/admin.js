@@ -1,6 +1,7 @@
 // Aether Observatory. One script, five views, hash-routed. Values from the API are always set as text.
 {
 const $ = (s, root = document) => root.querySelector(s);
+let stopScene = null;
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const el = (tag, props = {}, ...kids) => {
   const { dataset, style, ...rest } = props;
@@ -140,9 +141,26 @@ function renderStage() {
   if (!s) { screen.replaceChildren(el('p', { className: 'empty', textContent: queueStatus === 'pending' ? 'Nothing waiting for review. New submissions appear here.' : 'Choose a wallpaper from the list.' })); return; }
   const file = `/api/admin/submissions/${s.id}/file`, thumb = `/api/admin/submissions/${s.id}/thumbnail`;
   $('#open-original').href = file;
-  screen.replaceChildren(s.status === 'refused' ? el('p', { className: 'empty', textContent: 'The file was deleted after refusal.' })
+  stopScene?.(); stopScene = null;
+  const mediaView = s.status === 'refused' ? el('p', { className: 'empty', textContent: 'The file was deleted after refusal.' })
     : s.kind === 'Animated' ? el('video', { src: file, poster: thumb, muted: true, loop: true, autoplay: !reduce, playsInline: true, controls: reduce })
-    : el('img', { src: thumb, alt: `Preview of ${s.title}` }));
+    : el('img', { src: s.extension === 'aetherscene' ? file : thumb, alt: `Preview of ${s.title}` });
+  if (s.extension === 'aetherscene' && s.status !== 'refused' && s.status !== 'published') {
+    // Scenes: the picture or video with a live preview of the artist's effects and clock on top.
+    const canvas = el('canvas', { className: 'scene-canvas', ariaHidden: 'true' });
+    screen.replaceChildren(el('div', { className: 'scene-stack' }, mediaView, canvas));
+    const id = s.id;
+    Promise.all([api(`/api/admin/submissions/${id}/scene`), import('/scene-preview.js?v=1')]).then(([info, mod]) => {
+      if (currentId !== id || !info.scene) return;
+      stopScene = mod.startScene(canvas, info.scene, { trail: true, reduced: reduce });
+      const effects = info.scene.layers.map((l) => l.kind).join(', ') || 'No effects';
+      const c = info.scene.clock;
+      const clock = c ? `${c.style} clock, ${c.color || 'default colour'}, ${c.placement}` : 'No clock';
+      $('#insp-facts').append(el('dt', { textContent: 'Scene' }), el('dd', { textContent: `${effects}. ${clock}. The app draws these with Metal; this is a close preview.` }));
+    }).catch(() => toast('The scene preview could not be loaded.', true));
+  } else {
+    screen.replaceChildren(mediaView);
+  }
   $('#insp-status').textContent = { pending: 'Waiting for review', approved: 'Approved, waiting to publish', published: 'Live in the app', refused: 'Refused' }[s.status];
   $('#insp-status').className = `pill ${s.status}`;
   $('#insp-title').textContent = s.title;
@@ -151,7 +169,7 @@ function renderStage() {
   f.title.value = s.title; f.authorName.value = s.authorName; f.tags.value = s.tags.join(', ');
   f.category.replaceChildren(...subs.categories.map((c) => new Option(c, c, false, c === s.category)));
   for (const input of [f.title, f.authorName, f.tags, f.category]) input.disabled = !editable;
-  const facts = [['File', `${s.kind === 'Animated' ? 'Video' : 'Still'}, ${s.extension.toUpperCase()}, ${s.pixelWidth} × ${s.pixelHeight} (${quality(s)}), ${(s.byteCount / 1048576).toFixed(1)} MB`],
+  const facts = [['File', `${s.extension === 'aetherscene' ? 'Scene with a ' + (s.kind === 'Animated' ? 'video' : 'still') : s.kind === 'Animated' ? 'Video' : 'Still'}, ${s.extension.toUpperCase()}, ${s.pixelWidth} × ${s.pixelHeight} (${quality(s)}), ${(s.byteCount / 1048576).toFixed(1)} MB`],
     ['Email', s.authorEmail], ['Website', s.authorURL || 'None'], ['AI tools', s.aiTools === 'yes' ? 'Yes' : 'No'],
     ['Rights', `Confirmed ${s.rightsConfirmedAt} UTC`], ['Sent', `${s.submittedAt} UTC`],
     ['Emails', `Received: ${s.receivedEmail || '—'}${s.decisionEmail ? `, decision: ${s.decisionEmail}` : ''}`]];

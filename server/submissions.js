@@ -7,8 +7,16 @@ export const CATEGORIES=['Abstract','Animal','Anime','Cartoon','CGI','Cyberpunk'
 export const FORMATS={
   png:{kind:'Static',type:'image/png'},jpg:{kind:'Static',type:'image/jpeg'},jpeg:{kind:'Static',type:'image/jpeg'},
   heic:{kind:'Static',type:'image/heic'},webp:{kind:'Static',type:'image/webp'},
-  mp4:{kind:'Animated',type:'video/mp4'},mov:{kind:'Animated',type:'video/quicktime'},m4v:{kind:'Animated',type:'video/x-m4v'}
+  mp4:{kind:'Animated',type:'video/mp4'},mov:{kind:'Animated',type:'video/quicktime'},m4v:{kind:'Animated',type:'video/x-m4v'},
+  // An Aether scene package (app 0.61+): one picture or video plus effect and clock settings, never code.
+  aetherscene:{kind:'Scene',type:'application/octet-stream'}
 };
+// Effects every app version from 0.61 understands. Catalog entries carry them under the `scene` key,
+// which older apps ignore; 0.61+ also skips unknown effects instead of rejecting the catalog.
+export const SCENE_EFFECTS=['Fog','Embers','Snow','Rain','Floating Dust','Fireflies','Light Rays','Water Ripple','Heat Shimmer','Gentle Sway','Lightning','Colour Pulse','Soft Bloom','Vignette'];
+const CLOCK={styles:['Thin','Bold Aurora','Rounded','Editorial'],placements:['Top','Center','Bottom Left','Bottom Right','Top Left','Top Right'],
+  colors:['White','Warm White','Aurora','Sunset','Ice','Gold','Dark Ink']};
+const SCENE_MAGIC='AETHERSCENE1';
 // 500 MB stays below the app's 512 MiB catalog asset limit (RemoteWallpaperCatalog.maximumAssetBytes, 0.54 and 0.55).
 export const LIMITS={minLong:3840,minShort:2160,maxBytes:500*1024*1024,partSize:50*1024*1024,appMaxBytes:512*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
 // 0.54 trusts only r2.dev for assets; keep new entries there until 0.54 is retired (Packaging/R2_CATALOG.md in the app repo).
@@ -35,7 +43,9 @@ export function validateMetadata(b){
   if(tags.some(t=>t.length>40||control.test(t)))fail('Each tag can have up to 40 characters.');
   if(description.length>1000)fail('The description can have up to 1,000 characters.');
   const extension=String(b.extension||'').toLowerCase(), format=FORMATS[extension];
-  if(!format)fail('Use a PNG, JPEG, HEIC or WebP image, or an MP4, MOV or M4V video.');
+  if(!format)fail('Use a PNG, JPEG, HEIC or WebP image, an MP4, MOV or M4V video, or an Aether scene.');
+  const kind=format.kind==='Scene'?b.sceneKind:format.kind;
+  if(!['Static','Animated'].includes(kind))fail('This scene does not say whether it holds a picture or a video. Export it again from Aether.');
   if(!Number.isInteger(b.byteCount)||b.byteCount<1||b.byteCount>LIMITS.maxBytes)fail('The file must be 500 MB or smaller.');
   if(typeof b.sha256!=='string'||!/^[0-9a-f]{64}$/.test(b.sha256))fail('The file fingerprint is missing. Reload the page and try again.');
   const w=b.pixelWidth,h=b.pixelHeight;
@@ -46,7 +56,7 @@ export function validateMetadata(b){
   if(!['primary','secondary','accent'].every(k=>/^[0-9A-F]{6}$/i.test(p[k]||'')))fail('Could not read the colours of the file.');
   if(!['no','yes'].includes(b.aiTools))fail('Tell us whether AI tools were used.');
   if(b.rights!==true)fail('Confirm that you made this work and may share it.');
-  return {author_name,author_email,author_url,title,category:b.category,tags,description,ai_tools:b.aiTools,kind:format.kind,extension,
+  return {author_name,author_email,author_url,title,category:b.category,tags,description,ai_tools:b.aiTools,kind,extension,
     content_type:format.type,byte_count:b.byteCount,sha256:b.sha256,pixel_width:w,pixel_height:h,
     palette:{primary:p.primary.toUpperCase(),secondary:p.secondary.toUpperCase(),accent:p.accent.toUpperCase()}};
 }
@@ -59,11 +69,72 @@ export function signatureMatches(extension,bytes){
     case 'jpg':case 'jpeg':return bytes[0]===0xFF&&bytes[1]===0xD8&&bytes[2]===0xFF;
     case 'webp':return ascii(0,4)==='RIFF'&&ascii(8,12)==='WEBP';
     case 'heic':return ascii(4,8)==='ftyp';
+    case 'aetherscene':return bytes.length>=12&&ascii(0,12)===SCENE_MAGIC;
     default:return ['ftyp','moov','wide','mdat','free','skip'].includes(ascii(4,8));
   }
 }
 
 const fileKey=id=>`submissions/${id}/original`, thumbKey=id=>`submissions/${id}/preview.jpg`, uploadKey=id=>`submissions/${id}/upload`;
+const sceneKey=id=>`submissions/${id}/scene.json`;
+
+const clamp=(v,lo,hi,d)=>typeof v==='number'&&Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):d;
+const UUID=/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+// Only known settings survive, with safe values; anything else in the package is dropped.
+export function sanitizeScene(manifest){
+  const layers=(Array.isArray(manifest.layers)?manifest.layers:[]).filter(l=>l&&SCENE_EFFECTS.includes(l.kind)).slice(0,4)
+    .map(l=>({id:UUID.test(l.id||'')?l.id.toUpperCase():crypto.randomUUID().toUpperCase(),kind:l.kind,isEnabled:l.isEnabled!==false,
+      intensity:clamp(l.intensity,0,1,0.6),speed:clamp(l.speed,0.1,3,1),reactsToAudio:false}));
+  const c=manifest.clock;let clock=null;
+  if(c&&typeof c==='object'){
+    clock={isEnabled:true,style:CLOCK.styles.includes(c.style)?c.style:'Thin',placement:CLOCK.placements.includes(c.placement)?c.placement:'Top',
+      size:clamp(c.size,0.5,2,1),showsSeconds:c.showsSeconds===true,showsDate:c.showsDate!==false,behindSubject:c.behindSubject!==false,
+      showsGreeting:c.showsGreeting===true,greetingName:''};
+    if(CLOCK.colors.includes(c.color))clock.color=c.color;
+  }
+  return {layers,...(clock?{clock}:{})};
+}
+
+// Reads and checks a stored scene package: header, manifest, file list, sizes and the media's own
+// magic bytes. Returns where the picture or video sits inside the package.
+export function parseSceneManifest(json,totalBytes,expectedKind,manifestBytes=new TextEncoder().encode(json).length){
+  let m;try{m=JSON.parse(json);}catch{fail('The scene settings are damaged.');}
+  if(!m||m.format!==1)fail('This scene was made by a newer version of Aether.');
+  if(!Array.isArray(m.files)||m.files.length<1||m.files.length>3)fail('The scene has an unexpected file list.');
+  const headerBytes=16+manifestBytes;
+  let offset=headerBytes, media=null;
+  for(const f of m.files){
+    if(!f||!/^[A-Za-z0-9._-]{1,80}$/.test(f.name||'')||/^[.-]|[.-]$/.test(f.name)||!Number.isInteger(f.byteCount)||f.byteCount<1||!/^[0-9a-f]{64}$/.test(f.sha256||''))
+      fail('The scene has an unexpected file list.');
+    const ext=f.name.split('.').pop().toLowerCase();
+    if(f.role==='media'){
+      if(media||!FORMATS[ext]||FORMATS[ext].kind==='Scene')fail('A scene must hold exactly one picture or video.');
+      if(FORMATS[ext].kind!==expectedKind||m.kind!==expectedKind)fail('The scene’s picture or video does not match its settings.');
+      media={offset,length:f.byteCount,extension:ext,sha256:f.sha256,contentType:FORMATS[ext].type};
+    }else if(f.role!=='preview'||!['jpg','jpeg','png'].includes(ext))fail('The scene contains a file that is not allowed.');
+    offset+=f.byteCount;
+  }
+  if(!media)fail('A scene must hold exactly one picture or video.');
+  if(offset!==totalBytes)fail('The scene file is incomplete.');
+  if(media.length>LIMITS.appMaxBytes)fail('The picture or video in this scene is too large.');
+  return {media,scene:sanitizeScene(m)};
+}
+
+async function checkStoredScene(env,id,row){
+  const head=await env.SUBMISSIONS.get(fileKey(id),{range:{offset:0,length:16}});
+  const bytes=new Uint8Array(await head.arrayBuffer());
+  const length=((bytes[12]<<24)|(bytes[13]<<16)|(bytes[14]<<8)|bytes[15])>>>0;
+  if(length<2||length>256*1024||16+length>row.byte_count)fail('The scene settings are damaged.');
+  const json=await (await env.SUBMISSIONS.get(fileKey(id),{range:{offset:16,length}})).text();
+  const parsed=parseSceneManifest(json,row.byte_count,row.kind,length);
+  const magic=await env.SUBMISSIONS.get(fileKey(id),{range:{offset:parsed.media.offset,length:16}});
+  if(!signatureMatches(parsed.media.extension,new Uint8Array(await magic.arrayBuffer())))fail('The picture or video inside the scene is not valid.');
+  await env.SUBMISSIONS.put(sceneKey(id),JSON.stringify(parsed),{httpMetadata:{contentType:'application/json'}});
+  return parsed;
+}
+async function storedScene(env,id){
+  const object=await env.SUBMISSIONS.get(sceneKey(id));
+  return object?JSON.parse(await object.text()):null;
+}
 export const partCount=bytes=>Math.ceil(bytes/LIMITS.partSize);
 const partLength=(bytes,n)=>n<partCount(bytes)?LIMITS.partSize:bytes-(partCount(bytes)-1)*LIMITS.partSize;
 const randomHex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),v=>v.toString(16).padStart(2,'0')).join('');
@@ -74,7 +145,7 @@ async function cleanupAbandoned(env){
   const old=await env.DB.prepare("SELECT id,upload_id FROM submissions WHERE status='uploading' AND created_at < datetime('now','-1 day') LIMIT 10").all();
   for(const {id,upload_id} of old.results){
     if(upload_id)try{await env.SUBMISSIONS.resumeMultipartUpload(uploadKey(id),upload_id).abort();}catch{}
-    await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id),uploadKey(id)]);
+    await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id),uploadKey(id),sceneKey(id)]);
     await env.DB.prepare("DELETE FROM submissions WHERE id=? AND status='uploading'").bind(id).run();
   }
 }
@@ -132,7 +203,7 @@ export async function publicSubmissions(request,env,route,url){
       const parts=JSON.parse(row.parts).sort((x,y)=>x.partNumber-y.partNumber);
       if(!row.thumbnail_received||parts.length!==partCount(row.byte_count))return json({error:'The upload is not complete yet.'},400);
       const discard=async message=>{
-        await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id),uploadKey(id)]);
+        await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id),uploadKey(id),sceneKey(id)]);
         await env.DB.prepare('DELETE FROM submissions WHERE id=?').bind(id).run();
         return json({error:message},400);
       };
@@ -146,6 +217,10 @@ export async function publicSubmissions(request,env,route,url){
       const head=await env.SUBMISSIONS.get(fileKey(id),{range:{offset:0,length:16}});
       const bytes=head?new Uint8Array(await head.arrayBuffer()):new Uint8Array();
       if(!head||head.size!==row.byte_count||!signatureMatches(row.extension,bytes))return discard('The file does not look like a valid image or video.');
+      if(row.extension==='aetherscene'){
+        try{await checkStoredScene(env,id,row);}
+        catch(error){return discard(error instanceof Invalid?error.message:'The scene could not be checked. Please export it again.');}
+      }
       const received=await sendEmail(env,{to:row.author_email,...templates.received(row)});
       await env.DB.prepare("UPDATE submissions SET status='pending',file_received=1,submitted_at=?,received_email=?,upload_token_hash='' WHERE id=?").bind(now(),received,id).run();
       if(env.ADMIN_EMAIL)await sendEmail(env,{to:env.ADMIN_EMAIL,...templates.adminNotice(row)});
@@ -162,14 +237,18 @@ export async function publicSubmissions(request,env,route,url){
 // ---------- Publishing ----------
 const slug=v=>v.normalize('NFKD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,48)||'wallpaper';
 
-export function catalogEntry(row,wallpaperID,variantID,base=ASSET_BASE){
+export function catalogEntry(row,wallpaperID,variantID,base=ASSET_BASE,scene=null){
   const stem=`community/${slug(row.title)}-${wallpaperID.slice(0,8).toLowerCase()}`;
-  return {id:wallpaperID,title:row.title,collection:'Community',category:row.category,kind:row.kind,
+  // A scene publishes its picture or video as a normal asset, plus its settings under `scene`.
+  const media=scene?scene.media:{extension:row.extension,sha256:row.sha256,length:row.byte_count};
+  const entry={id:wallpaperID,title:row.title,collection:'Community',category:row.category,kind:row.kind,
     palette:JSON.parse(row.palette),
     variants:[{id:variantID,pixelWidth:row.pixel_width,pixelHeight:row.pixel_height,label:`${row.pixel_width} × ${row.pixel_height}`}],
     isFavorite:false,playbackRate:1,contentOrigin:'catalog',
-    remoteAsset:{url:`${base}/${stem}.${row.extension}`,thumbnailURL:`${base}/${stem}-preview.jpg`,sha256:row.sha256,byteCount:row.byte_count},
+    remoteAsset:{url:`${base}/${stem}.${media.extension}`,thumbnailURL:`${base}/${stem}-preview.jpg`,sha256:media.sha256,byteCount:media.length},
     tags:JSON.parse(row.tags),author:row.author_name};
+  if(scene&&(scene.scene.layers.length||scene.scene.clock))entry.scene=scene.scene;
+  return entry;
 }
 
 // Mirrors RemoteWallpaperCatalog.validate in the app: one bad entry would hide the whole catalog.
@@ -181,7 +260,8 @@ export function validateEntry(w){
     &&a&&hosts.has(host(a.url))&&hosts.has(host(a.thumbnailURL))&&ext(a.thumbnailURL)==='jpg'
     &&/^[0-9a-f]{64}$/.test(a.sha256)&&Number.isInteger(a.byteCount)&&a.byteCount>0&&a.byteCount<=LIMITS.appMaxBytes
     &&w.variants.length>=1&&w.variants.length<=10&&w.variants.every(v=>v.pixelWidth>=1&&v.pixelWidth<=16384&&v.pixelHeight>=1&&v.pixelHeight<=16384)
-    &&(w.kind==='Static'?['png','jpg','jpeg','heic','webp']:['mp4','mov','m4v']).includes(ext(a.url));
+    &&(w.kind==='Static'?['png','jpg','jpeg','heic','webp']:['mp4','mov','m4v']).includes(ext(a.url))
+    &&(w.scene===undefined||(Array.isArray(w.scene.layers)&&w.scene.layers.length<=4&&w.scene.layers.every(l=>SCENE_EFFECTS.includes(l.kind))));
 }
 
 async function copyObject(from,fromKey,to,toKey,options={}){
@@ -203,10 +283,19 @@ export async function publishApproved(env){
   for(const row of rows){
     if(catalog.wallpapers.length>=LIMITS.catalogEntries)break;
     const wallpaperID=row.wallpaper_id||crypto.randomUUID().toUpperCase();
-    const entry=catalogEntry(row,wallpaperID,crypto.randomUUID().toUpperCase());
+    const scene=row.extension==='aetherscene'?await storedScene(env,row.id):null;
+    if(row.extension==='aetherscene'&&!scene)throw new Error(`“${row.title}” is missing its checked scene settings and was not published.`);
+    const entry=catalogEntry(row,wallpaperID,crypto.randomUUID().toUpperCase(),ASSET_BASE,scene);
     if(!validateEntry(entry))throw new Error(`“${row.title}” failed the catalog check and was not published.`);
     const path=u=>new URL(u).pathname.slice(1);
-    await copyObject(env.SUBMISSIONS,fileKey(row.id),env.CATALOG,path(entry.remoteAsset.url),{sha256:row.sha256});
+    if(scene){
+      // Copy only the picture or video out of the package; R2 checks its SHA-256 on the way.
+      const part=await env.SUBMISSIONS.get(fileKey(row.id),{range:{offset:scene.media.offset,length:scene.media.length}});
+      if(!part)throw new Error(`Missing staged file for “${row.title}”`);
+      await env.CATALOG.put(path(entry.remoteAsset.url),part.body,{sha256:scene.media.sha256,httpMetadata:{contentType:scene.media.contentType}});
+    }else{
+      await copyObject(env.SUBMISSIONS,fileKey(row.id),env.CATALOG,path(entry.remoteAsset.url),{sha256:row.sha256});
+    }
     await copyObject(env.SUBMISSIONS,thumbKey(row.id),env.CATALOG,path(entry.remoteAsset.thumbnailURL));
     catalog.wallpapers=catalog.wallpapers.filter(w=>w.id!==wallpaperID).concat(entry);
     done.push({row,entry});
@@ -219,7 +308,7 @@ export async function publishApproved(env){
     const sent=await sendEmail(env,{to:row.author_email,...templates.live(row)});
     await env.DB.prepare("UPDATE submissions SET status='published',published_at=?,wallpaper_id=?,public_url=?,decision_email=? WHERE id=?")
       .bind(now(),entry.id,entry.remoteAsset.url,sent,row.id).run();
-    await env.SUBMISSIONS.delete([fileKey(row.id),thumbKey(row.id)]);
+    await env.SUBMISSIONS.delete([fileKey(row.id),thumbKey(row.id),sceneKey(row.id)]);
   }
   const left=await env.DB.prepare("SELECT COUNT(*) n FROM submissions WHERE status='approved'").first();
   return {published:done.length,remaining:left.n};
@@ -240,6 +329,18 @@ function rangeOf(request,size){
 }
 
 async function media(request,env,row,which){
+  // Under review, a scene's file is its package: serve the picture or video inside it instead.
+  if(which==='file'&&row.extension==='aetherscene'&&row.status!=='published'){
+    const scene=await storedScene(env,row.id);
+    if(!scene)return json({error:'Scene settings not found'},404);
+    const m=scene.media, range=rangeOf(request,m.length);
+    const object=await env.SUBMISSIONS.get(fileKey(row.id),{range:range?{offset:m.offset+range.offset,length:range.length}:{offset:m.offset,length:m.length}});
+    if(!object)return json({error:'File not found'},404);
+    const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Accept-Ranges':'bytes',
+      'Content-Type':m.contentType,'Content-Security-Policy':"default-src 'none'; sandbox"};
+    if(range)return new Response(object.body,{status:206,headers:{...headers,'Content-Length':String(range.length),'Content-Range':`bytes ${range.offset}-${range.offset+range.length-1}/${m.length}`}});
+    return new Response(object.body,{headers:{...headers,'Content-Length':String(m.length)}});
+  }
   const bucket=row.status==='published'?env.CATALOG:env.SUBMISSIONS;
   const key=row.status==='published'?new URL(which==='file'?row.public_url:row.public_url.replace(/\.[a-z0-9]+$/,'-preview.jpg')).pathname.slice(1)
     :(which==='file'?fileKey(row.id):thumbKey(row.id));
@@ -271,11 +372,16 @@ export async function adminSubmissions(request,env,route,url){
       return json({publishing:await publishingOn(env)?'on':'off',emailConfigured:Boolean(env.RESEND_API_KEY),
         storageConnected:Boolean(env.SUBMISSIONS&&env.CATALOG),categories:CATEGORIES,submissions:rows.results.map(publicRow)});
     }
-    const m=route.match(/^admin\/submissions\/([0-9a-f-]{36})(?:\/(file|thumbnail|approve|refuse))?$/);
+    const m=route.match(/^admin\/submissions\/([0-9a-f-]{36})(?:\/(file|thumbnail|scene|approve|refuse))?$/);
     if(!m)return json({error:'Not found'},404);
     const [,id,action]=m;
     const row=await env.DB.prepare('SELECT * FROM submissions WHERE id=?').bind(id).first();
     if(!row||row.status==='uploading')return json({error:'Submission not found'},404);
+    if(request.method==='GET'&&action==='scene'){
+      if(row.extension!=='aetherscene')return json({error:'Not a scene'},404);
+      const scene=row.status==='published'||row.status==='refused'?null:await storedScene(env,row.id);
+      return json(scene?{scene:scene.scene,media:{extension:scene.media.extension,byteCount:scene.media.length}}:{scene:null});
+    }
     if(request.method==='GET'&&(action==='file'||action==='thumbnail')){
       if(row.status==='refused')return json({error:'The file was deleted after refusal.'},410);
       return await media(request,env,row,action);
@@ -285,7 +391,7 @@ export async function adminSubmissions(request,env,route,url){
       const b=await body(request);
       const edited=validateMetadata({authorName:b.authorName??row.author_name,authorEmail:row.author_email,authorURL:row.author_url,
         title:b.title??row.title,category:b.category??row.category,tags:b.tags??JSON.parse(row.tags),description:b.description??row.description,
-        extension:row.extension,byteCount:row.byte_count,sha256:row.sha256,pixelWidth:row.pixel_width,pixelHeight:row.pixel_height,
+        extension:row.extension,sceneKind:row.kind,byteCount:row.byte_count,sha256:row.sha256,pixelWidth:row.pixel_width,pixelHeight:row.pixel_height,
         palette:JSON.parse(row.palette),aiTools:row.ai_tools,rights:true});
       await env.DB.prepare('UPDATE submissions SET author_name=?,title=?,category=?,tags=?,description=? WHERE id=?')
         .bind(edited.author_name,edited.title,edited.category,JSON.stringify(edited.tags),edited.description,id).run();
@@ -301,7 +407,7 @@ export async function adminSubmissions(request,env,route,url){
       const b=await body(request,16384), reason=typeof b.reason==='string'?b.reason.trim():'';
       if(reason.length<5||reason.length>2000)return json({error:'Write a reason between 5 and 2,000 characters.'},400);
       const sent=await sendEmail(env,{to:row.author_email,...templates.refused(row,reason)});
-      await env.SUBMISSIONS?.delete([fileKey(id),thumbKey(id)]);
+      await env.SUBMISSIONS?.delete([fileKey(id),thumbKey(id),sceneKey(id)]);
       await env.DB.prepare("UPDATE submissions SET status='refused',refusal_reason=?,decided_at=?,decision_email=? WHERE id=?").bind(reason,now(),sent,id).run();
       return json({status:'refused',email:sent});
     }

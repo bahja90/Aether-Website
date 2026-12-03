@@ -1,0 +1,6 @@
+.scene-demo { margin: 2.2rem 0 1rem; }
+.scene-demo-screen { position: relative; aspect-ratio: 16 / 10; border-radius: 14px; overflow: hidden; background: #0E0C24; box-shadow: 0 40px 80px -40px #8E5BFF; }
+.scene-demo-screen img, .scene-demo-screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scene-demo-screen img { object-fit: cover; }
+.scene-demo figcaption { margin-top: .8rem; font-size: .92rem; color: var(--muted-dark); max-width: 42rem; }
+.scenes-page code { font-size: .95em; }

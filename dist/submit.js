@@ -4,6 +4,29 @@ import {hashFile} from './sha256.js?v=3';
 const $=s=>document.querySelector(s);
 const form=$('#submit-form'), message=$('#message'), progress=$('#progress'), send=$('#send');
 const formats={png:'Static',jpg:'Static',jpeg:'Static',heic:'Static',webp:'Static',mp4:'Animated',mov:'Animated',m4v:'Animated'};
+const mediaTypes={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',heic:'image/heic',webp:'image/webp',mp4:'video/mp4',mov:'video/quicktime',m4v:'video/x-m4v'};
+
+// An .aetherscene made in Aether's Studio: "AETHERSCENE1", a 4-byte manifest length, the JSON
+// manifest, then the files. Only the header and manifest are read here; the server checks it all again.
+async function readScene(file){
+  const head=new Uint8Array(await file.slice(0,16).arrayBuffer());
+  if(head.length<16||String.fromCharCode(...head.slice(0,12))!=='AETHERSCENE1')throw new Error('This is not an Aether scene. Export it again from Studio in Aether.');
+  const length=((head[12]<<24)|(head[13]<<16)|(head[14]<<8)|head[15])>>>0;
+  if(length<2||length>262144||16+length>file.size)throw new Error('This scene file is damaged. Export it again from Studio in Aether.');
+  let manifest;try{manifest=JSON.parse(await file.slice(16,16+length).text());}catch{throw new Error('This scene file is damaged. Export it again from Studio in Aether.');}
+  if(manifest.format!==1)throw new Error('This scene was made by a newer version of Aether.');
+  let offset=16+length, media=null;
+  for(const f of manifest.files||[]){
+    const ext=String(f.name||'').split('.').pop().toLowerCase();
+    if(f.role==='media'){if(media||!formats[ext])throw new Error('A scene must hold one picture or video.');media={start:offset,end:offset+f.byteCount,ext};}
+    offset+=f.byteCount;
+  }
+  if(!media||offset!==file.size)throw new Error('This scene file is incomplete. Export it again from Studio in Aether.');
+  const kind=formats[media.ext];
+  if(manifest.kind!==kind)throw new Error('This scene file is damaged. Export it again from Studio in Aether.');
+  const effects=(manifest.layers||[]).map(l=>l.kind).filter(Boolean);
+  return {kind,media:file.slice(media.start,media.end,mediaTypes[media.ext]),effects,clock:manifest.clock||null};
+}
 let prepared=null;
 
 function say(text,error=false){message.textContent=text;message.className=error?'error':'';}
@@ -40,11 +63,12 @@ function thumbnail(source,w,h){
 async function prepare(file){
   prepared=null;$('#preview').hidden=true;
   if(!file)return;
-  const extension=file.name.split('.').pop().toLowerCase(), kind=formats[extension];
-  if(!kind)throw new Error('Use a PNG, JPEG, HEIC or WebP image, or an MP4, MOV or M4V video.');
+  const extension=file.name.split('.').pop().toLowerCase();
+  const scene=extension==='aetherscene'?await readScene(file):null, kind=scene?scene.kind:formats[extension];
+  if(!kind)throw new Error('Use a PNG, JPEG, HEIC or WebP image, an MP4, MOV or M4V video, or an Aether scene.');
   if(file.size>500*1024*1024)throw new Error(`This file is ${(file.size/1048576).toFixed(0)} MB. The limit is 500 MB — try a shorter loop or a higher-compression export (HEVC for video).`);
   say('Checking your file…');
-  const url=URL.createObjectURL(file);
+  const url=URL.createObjectURL(scene?scene.media:file);
   try{
     const source=kind==='Static'?await loadImage(url):await loadVideoFrame(url);
     const w=kind==='Static'?source.naturalWidth:source.videoWidth, h=kind==='Static'?source.naturalHeight:source.videoHeight;
@@ -52,9 +76,11 @@ async function prepare(file){
     const thumb=await thumbnail(source,w,h);
     const colours=palette(source,w,h);
     const sha256=await hashFile(file,p=>say(`Checking your file… ${Math.round(p*100)}%`));
-    prepared={file,extension,kind,pixelWidth:w,pixelHeight:h,palette:colours,thumb,sha256};
+    prepared={file,extension,kind,pixelWidth:w,pixelHeight:h,palette:colours,thumb,sha256,scene};
     $('#preview-image').src=URL.createObjectURL(thumb);
-    $('#file-info').textContent=`${kind==='Static'?'Still image':'Animated video'} · ${w} × ${h} · ${(file.size/1048576).toFixed(1)} MB`;
+    const what=scene?`Scene with a ${kind==='Static'?'still image':'video'}`:(kind==='Static'?'Still image':'Animated video');
+    const extras=scene?[scene.effects.length?`effects: ${scene.effects.join(', ')}`:'',scene.clock?'its own clock':''].filter(Boolean):[];
+    $('#file-info').textContent=`${what} · ${w} × ${h} · ${(file.size/1048576).toFixed(1)} MB${extras.length?' · '+extras.join(' · '):''}`;
     $('#preview').hidden=false;say('');
   }finally{URL.revokeObjectURL(url);}
 }
@@ -91,7 +117,7 @@ form.addEventListener('submit',async e=>{
     say('Sending your details…');
     const {id,token,partSize,parts}=await call('/api/submissions',{authorName:f.authorName.value,authorEmail:f.authorEmail.value,authorURL:f.authorURL.value,
       title:f.title.value,category:f.category.value,tags,description:f.description.value,aiTools:f.aiTools.value,rights:f.rights.checked,
-      extension:prepared.extension,byteCount:prepared.file.size,sha256:prepared.sha256,
+      extension:prepared.extension,sceneKind:prepared.scene?prepared.kind:undefined,byteCount:prepared.file.size,sha256:prepared.sha256,
       pixelWidth:prepared.pixelWidth,pixelHeight:prepared.pixelHeight,palette:prepared.palette});
     say('Uploading your wallpaper…');
     for(let n=1;n<=parts;n++){

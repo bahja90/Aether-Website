@@ -26,8 +26,8 @@
 <label>Tags <span class="optional">(up to 5, separated by commas)</span><input name="tags" maxlength="230" placeholder="e.g. Night, City, Neon"></label>
 <label>Description <span class="optional">(optional, only for the reviewer)</span><textarea name="description" maxlength="1000" rows="3"></textarea></label>
 <label>Made with AI tools?<select name="aiTools" required><option value="">Choose</option><option value="no">No, made without AI image or video tools</option><option value="yes">Yes, AI tools were used</option></select></label>
-<label class="drop" id="drop">File<input name="file" type="file" required accept=".png,.jpg,.jpeg,.heic,.webp,.mp4,.mov,.m4v,image/png,image/jpeg,image/heic,image/webp,video/mp4,video/quicktime">
-<span>Choose or drop a file: PNG, JPEG, HEIC or WebP image, or MP4/MOV video (H.264 or HEVC). At least 3840 × 2160 (4K) for images and videos, up to 500 MB. Large files upload in parts and resume after short connection drops.</span></label>
+<label class="drop" id="drop">File<input name="file" type="file" required accept=".png,.jpg,.jpeg,.heic,.webp,.mp4,.mov,.m4v,.aetherscene,image/png,image/jpeg,image/heic,image/webp,video/mp4,video/quicktime">
+<span>Choose or drop a file: PNG, JPEG, HEIC or WebP image, MP4/MOV video (H.264 or HEVC), or an Aether scene (.aetherscene from Studio, with your effects and clock). At least 3840 × 2160 (4K), up to 500 MB. Large files upload in parts and resume after short connection drops. <a href="scenes.html">How to make a scene</a></span></label>
 <div id="preview" class="preview" hidden><img id="preview-image" alt="Preview of your wallpaper"><p id="file-info"></p></div>
 </fieldset>
 <label class="check"><input name="rights" type="checkbox" required> <span>I made this work, or own all rights to it, and agree to the <a href="content-terms.html" target="_blank">contribution terms</a>. It contains no one else’s copyrighted material, trademarks or real people without permission, and no sexual, violent or hateful content.</span></label>

@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {handle} from '../server/community.js';
-import {validateMetadata,validateEntry,catalogEntry,signatureMatches,LIMITS} from '../server/submissions.js';
+import {validateMetadata,validateEntry,catalogEntry,signatureMatches,LIMITS,parseSceneManifest,sanitizeScene} from '../server/submissions.js';
 
 const originalFetch=globalThis.fetch;
 function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
@@ -212,4 +212,80 @@ test('large files upload in several parts and are reassembled byte for byte',asy
     assert.equal(validateEntry({...catalogEntry({title:'Big',category:'Nature',kind:'Static',extension:'png',palette:'{"primary":"000000","secondary":"000000","accent":"000000"}',
       pixel_width:7680,pixel_height:4320,sha256:'c'.repeat(64),byte_count:LIMITS.appMaxBytes+1,tags:'[]',author_name:'A'},'ABCDEF12-0000-0000-0000-000000000000','V')}),false,'over the app limit is never published');
   }finally{LIMITS.partSize=original;globalThis.fetch=originalFetch;}
+});
+
+// ---------- Aether scenes (0.61) ----------
+function scenePackage(media,{ext='png',kind='Static',layers,clock,extraFiles=[]}={}){
+  const files=[{role:'media',name:`art.${ext}`,byteCount:media.length,sha256:sha(media)},...extraFiles.map(f=>f.entry)];
+  const manifest={format:1,title:'Glow',author:'Lina',kind,depth:false,createdWith:'test',
+    layers:layers??[{id:'6C1F6D0E-8E38-4B8B-9F59-3F1C2B3C4D5E',kind:'Snow',isEnabled:true,intensity:0.7,speed:1,reactsToAudio:true},
+      {id:'x',kind:'Run Script',isEnabled:true,intensity:1,speed:1,reactsToAudio:false}],
+    clock:clock??{isEnabled:true,style:'Editorial',placement:'Bottom Left',color:'Gold',size:9,greetingName:'Secret'},files};
+  const json=new TextEncoder().encode(JSON.stringify(manifest));
+  const head=new Uint8Array(16);head.set(new TextEncoder().encode('AETHERSCENE1'));
+  head[12]=(json.length>>>24)&255;head[13]=(json.length>>>16)&255;head[14]=(json.length>>>8)&255;head[15]=json.length&255;
+  const parts=[head,json,media,...extraFiles.map(f=>f.bytes)];
+  const all=new Uint8Array(parts.reduce((a,p)=>a+p.length,0));let o=0;for(const p of parts){all.set(p,o);o+=p.length;}
+  return all;
+}
+
+test('scene metadata needs a picture or video kind, and the magic bytes identify a scene',()=>{
+  const file=new Uint8Array(100);
+  assert.throws(()=>validateMetadata(meta(file,{extension:'aetherscene'})),/does not say whether/);
+  assert.equal(validateMetadata(meta(file,{extension:'aetherscene',sceneKind:'Animated'})).kind,'Animated');
+  const head=new Uint8Array(16);head.set(new TextEncoder().encode('AETHERSCENE1'));
+  assert.ok(signatureMatches('aetherscene',head));assert.ok(!signatureMatches('aetherscene',png(16)));
+});
+
+test('scene settings are cleaned: unknown effects, odd values and names are dropped',()=>{
+  const media=png(300), pkg=scenePackage(media);
+  const length=((pkg[12]<<24)|(pkg[13]<<16)|(pkg[14]<<8)|pkg[15])>>>0;
+  const json=new TextDecoder().decode(pkg.slice(16,16+length));
+  const parsed=parseSceneManifest(json,pkg.length,'Static');
+  assert.equal(parsed.media.offset,16+length);assert.equal(parsed.media.length,300);assert.equal(parsed.media.extension,'png');
+  assert.deepEqual(parsed.scene.layers.map(l=>l.kind),['Snow'],'only known effects survive');
+  assert.equal(parsed.scene.layers[0].reactsToAudio,false,'catalog scenes never ask for the microphone');
+  assert.equal(parsed.scene.clock.size,2,'size is clamped');assert.equal(parsed.scene.clock.greetingName,'','no names from the package');
+  assert.throws(()=>parseSceneManifest(json,pkg.length+1,'Static'),/incomplete/);
+  assert.throws(()=>parseSceneManifest(json,pkg.length,'Animated'),/does not match/);
+  const bad=JSON.parse(json);bad.files[0].name='../art.png';
+  assert.throws(()=>parseSceneManifest(JSON.stringify(bad),pkg.length,'Static'),/unexpected file list/);
+  const script=JSON.parse(json);script.files.push({role:'plugin',name:'run.js',byteCount:1,sha256:'a'.repeat(64)});
+  assert.throws(()=>parseSceneManifest(JSON.stringify(script),pkg.length+1,'Static'),/not allowed/);
+  assert.deepEqual(sanitizeScene({layers:'nope',clock:'x'}),{layers:[]});
+});
+
+test('a scene goes from upload to review to a catalog entry with its picture and settings',async()=>{
+  const h=harness();await h.init();
+  try{
+    const media=png(4000), pkg=scenePackage(media);
+    const s=await submit(h,pkg,{extension:'aetherscene',sceneKind:'Static'});
+    assert.equal((await s.complete()).status,200,'a well-formed scene passes the stored-file checks');
+    const scene=await (await h.adminCall(`admin/submissions/${s.id}/scene`)).json();
+    assert.deepEqual(scene.scene.layers.map(l=>l.kind),['Snow']);assert.equal(scene.media.extension,'png');
+    const file=await h.adminCall(`admin/submissions/${s.id}/file`);
+    assert.equal(file.headers.get('Content-Type'),'image/png','review shows the picture, not the package');
+    assert.deepEqual(new Uint8Array(await file.arrayBuffer()),media);
+    await h.adminCall('admin/settings/publishing','PUT',{value:'on'});
+    const r=await (await h.adminCall(`admin/submissions/${s.id}/approve`,'POST',{})).json();
+    assert.equal(r.status,'published');
+    const catalog=JSON.parse(new TextDecoder().decode(h.env.CATALOG.objects.get('catalog.json').bytes));
+    const entry=catalog.wallpapers.find(w=>w.title==='Quiet Harbour');
+    assert.ok(validateEntry(entry));
+    assert.match(entry.remoteAsset.url,/\.png$/);assert.equal(entry.remoteAsset.sha256,sha(media));assert.equal(entry.remoteAsset.byteCount,4000);
+    assert.equal(entry.scene.clock.style,'Editorial');assert.equal(entry.sceneLayers,undefined,'older apps never see unknown effect names');
+    const stored=h.env.CATALOG.objects.get(new URL(entry.remoteAsset.url).pathname.slice(1));
+    assert.deepEqual(stored.bytes,media,'only the picture is published');
+    assert.ok(!h.env.SUBMISSIONS.objects.has(`submissions/${s.id}/scene.json`));
+  }finally{globalThis.fetch=originalFetch;}
+});
+
+test('a scene whose picture is not really an image is refused at upload',async()=>{
+  const h=harness();await h.init();
+  try{
+    const fake=new TextEncoder().encode('#!/bin/sh echo not a picture at all, just text pretending');
+    const s=await submit(h,scenePackage(fake),{extension:'aetherscene',sceneKind:'Static'});
+    const r=await s.complete();assert.equal(r.status,400);assert.match((await r.json()).error,/not valid/);
+    assert.equal(h.env.SUBMISSIONS.objects.size,0,'nothing is kept');
+  }finally{globalThis.fetch=originalFetch;}
 });

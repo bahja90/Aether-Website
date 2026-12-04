@@ -1,4 +1,4 @@
-// Author submissions: upload → pending review → approve (publish to the catalog) or refuse (with reason).
+// Artist submissions: upload → pending review → approve (publish to the catalog) or refuse (with reason).
 // Bindings: DB (D1), SUBMISSIONS (private R2 bucket), CATALOG (public R2 bucket aether-storage).
 import {json,hash,limited,body} from './util.js';
 import {sendEmail,templates} from './email.js';

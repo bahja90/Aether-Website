@@ -12,7 +12,7 @@ The public marketing design stays unchanged. The new private dashboard is `/admi
 
 ## Metrics and limitations
 
-Inventory reads only published catalog entries, including their author and category. The dashboard refreshes every minute while visible. Ratings are one current vote per random installation ID and wallpaper, editable by voting again. This is accountless abuse resistance, not proof of one human per vote. Protect public writes with Cloudflare WAF rate limits before public release; server minute limits also apply. Reinstalling can create another identifier.
+Inventory reads only published catalog entries, including their artist and category. The dashboard refreshes every minute while visible. Ratings are one current vote per random installation ID and wallpaper, editable by voting again. This is accountless abuse resistance, not proof of one human per vote. Protect public writes with Cloudflare WAF rate limits before public release; server minute limits also apply. Reinstalling can create another identifier.
 
 Download metrics represent successful catalog downloads reported by opted-in installations, deduplicated by wallpaper, installation and UTC day. They are not total R2 requests. Day-7 retention counts return on day 7 since an installation's first observed active day, only for opted-in clients. No backfill exists for earlier beta activity. Local files are never tracked. Reports are private and have open/reviewing/resolved/dismissed states; moderation does not mutate R2 or the catalog.
 
@@ -28,6 +28,6 @@ Production admin destinations are `aetherart.app/admin`, `aetherart.app/api/admi
 
 Apple sales reporting credentials remain unconfigured. Opt-in app activity starts with the new app version; no historical data was invented. Real codec coverage, Mac UI inspection and App Store privacy updates remain release checks in the app repository.
 
-## Author submissions — 2026-12-02
+## Artist submissions — 2026-12-02
 
 See `docs/ADR-0001-author-submissions.md`. Production bindings: `SUBMISSIONS` → R2 `aether-submissions` (private), `CATALOG` → R2 `aether-storage`. Migration `0002-submissions.sql` is applied to `aether-community` and `aether-community-preview`. Preview deployments have no R2 bindings, so they cannot publish. Email: Resend domain `aetherart.app` (Ireland region) is verified via `send`/`rsend` CNAMEs, `resend._domainkey` TXT and `_dmarc` (p=none); the owner adds the Pages secret `RESEND_API_KEY`. The publishing switch in the Observatory is **off** until the App Store Content Rights answer is updated.

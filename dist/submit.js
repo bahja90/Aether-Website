@@ -1,4 +1,4 @@
-// Author submission form. Everything heavy happens in the browser (fingerprint, size, preview, colours),
+// Artist submission form. Everything heavy happens in the browser (fingerprint, size, preview, colours),
 // so the server only stores files and never decodes them.
 import {hashFile} from './sha256.js?v=3';
 const $=s=>document.querySelector(s);

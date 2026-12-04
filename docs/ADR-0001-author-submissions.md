@@ -1,4 +1,4 @@
-# ADR 0001 — Author submissions
+# ADR 0001 — Artist submissions
 
 Status: accepted, 2 December 2026. Publishing switch: **off** until the App Store Content Rights answer is updated.
 
@@ -14,18 +14,18 @@ Third-party artists submit wallpapers on `aetherart.app/submit.html`. The owner 
    - copies the joined file to its final key with R2's built-in SHA-256 check, which rejects damaged or tampered uploads without Worker CPU;
    - checks the file's magic bytes.
 
-   It then marks the submission `pending`, emails the author "received, waiting for review" and emails the owner a notice.
-3. **Review.** The owner sees pending items with preview, video playback, all metadata and email delivery status. Title, author name, category and tags can be corrected before deciding.
+   It then marks the submission `pending`, emails the artist "received, waiting for review" and emails the owner a notice.
+3. **Review.** The owner sees pending items with preview, video playback, all metadata and email delivery status. Title, artist name, category and tags can be corrected before deciding.
 4. **Approve.** If publishing is on, the system:
    - copies the file and preview to `aether-storage/community/<slug>-<id>.<ext>` and `…-preview.jpg`;
    - backs up the old manifest to `catalog-backups/`;
    - checks the entry against the app's catalog validator;
    - writes the new `catalog.json` (`Cache-Control: max-age=60`);
-   - emails the author "your work is live";
+   - emails the artist "your work is live";
    - deletes the staged copy.
 
    If publishing is off, the item waits as "Approved, waiting". Turning publishing on publishes everything that is waiting, 10 items per request; the admin page repeats until none remain.
-5. **Refuse.** A dialog asks for the reason (5–2,000 characters). The author receives it verbatim. The staged files are deleted and the record stays with status `refused`.
+5. **Refuse.** A dialog asks for the reason (5–2,000 characters). The artist receives it verbatim. The staged files are deleted and the record stays with status `refused`.
 
 ## Constraints and why
 
@@ -39,7 +39,7 @@ Third-party artists submit wallpapers on `aetherart.app/submit.html`. The owner 
 - **Email uses Resend's free plan** (100 per day, 3,000 per month; sending pauses at the cap and never bills). Cloudflare Email Sending to arbitrary recipients needs Workers Paid. Without `RESEND_API_KEY`, everything still works and the admin shows "email not configured".
 - **One invalid entry would hide the whole catalog in the app.** So `validateEntry` mirrors `RemoteWallpaperCatalog.validate`, and every publish keeps a backup. To roll back, copy a file from `catalog-backups/` over `catalog.json`.
 - **Privacy:**
-  - The author's email is never put in the catalog.
+  - The artist's email is never put in the catalog.
   - The IP address is stored only as a salted hash, for the daily limit.
   - Upload tokens are stored hashed and cleared on completion.
   - Abandoned uploads are deleted after 24 hours.
@@ -58,4 +58,7 @@ Preview deployments get no R2 bindings, so they cannot publish to the real catal
 ## Before turning publishing on
 
 1. Update App Store Connect → App Information → Content Rights to say the app shows third-party content. Check the age rating questionnaire for user-generated content.
-2. Make sure the privacy policy covers author submissions. This is done in the same change.
+2. Make sure the privacy policy covers artist submissions. This is done in the same change.
+
+
+Note (4 Dec 2026): the website and app now say "artist" instead of "author". Code, database columns and the catalog keep the `author` names.

@@ -207,3 +207,4 @@ dialog textarea { margin-top: 6px; resize: vertical; }
   .workstation, .audience { grid-template-columns: 1fr; }
   .stage { padding-top: 60px; }
 }
+.facts .scene-clip { width: 100%; max-width: 320px; border-radius: 8px; display: block; margin-top: 4px; }

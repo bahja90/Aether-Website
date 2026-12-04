@@ -13,7 +13,12 @@ export const FORMATS={
 };
 // Effects every app version from 0.61 understands. Catalog entries carry them under the `scene` key,
 // which older apps ignore; 0.61+ also skips unknown effects instead of rejecting the catalog.
-export const SCENE_EFFECTS=['Fog','Embers','Snow','Rain','Floating Dust','Fireflies','Light Rays','Water Ripple','Heat Shimmer','Gentle Sway','Lightning','Colour Pulse','Soft Bloom','Vignette'];
+export const SCENE_EFFECTS=['Fog','Embers','Snow','Rain','Floating Dust','Fireflies','Light Rays','Water Ripple','Heat Shimmer','Gentle Sway','Lightning','Colour Pulse','Soft Bloom','Vignette','Sound Visualiser'];
+// App 0.63.3+: a mask is a 32 × 18 grid of bytes (base64), and an artist slider names one setting.
+export const MASK_CELLS=32*18;
+const SLIDER_SETTINGS=['Strength','Speed'];
+// A Scene's optional preview clip: a few seconds of MP4/MOV, recorded by the app when exporting.
+export const CLIP={extensions:['mp4','mov','m4v'],maxBytes:40*1024*1024};
 const CLOCK={styles:['Thin','Bold Aurora','Rounded','Editorial'],placements:['Top','Center','Bottom Left','Bottom Right','Top Left','Top Right'],
   colors:['White','Warm White','Aurora','Sunset','Ice','Gold','Dark Ink']};
 const SCENE_MAGIC='AETHERSCENE1';
@@ -79,11 +84,30 @@ const sceneKey=id=>`submissions/${id}/scene.json`;
 
 const clamp=(v,lo,hi,d)=>typeof v==='number'&&Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):d;
 const UUID=/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+// A mask survives only with exactly 32 × 18 cells; anything else means "everywhere".
+export function cleanMask(mask){
+  if(!mask||typeof mask.values!=='string'||mask.values.length>2048||!/^[A-Za-z0-9+/]*={0,2}$/.test(mask.values))return null;
+  let bytes;try{bytes=atob(mask.values);}catch{return null;}
+  return bytes.length===MASK_CELLS?{values:mask.values}:null;
+}
+// An artist slider keeps a short one-line label (no control characters) and a known setting.
+export function cleanSlider(control){
+  if(!control||typeof control!=='object'||!SLIDER_SETTINGS.includes(control.setting))return null;
+  const label=typeof control.label==='string'?control.label.replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,32):'';
+  return {label,setting:control.setting};
+}
 // Only known settings survive, with safe values; anything else in the package is dropped.
 export function sanitizeScene(manifest){
   const layers=(Array.isArray(manifest.layers)?manifest.layers:[]).filter(l=>l&&SCENE_EFFECTS.includes(l.kind)).slice(0,4)
-    .map(l=>({id:UUID.test(l.id||'')?l.id.toUpperCase():crypto.randomUUID().toUpperCase(),kind:l.kind,isEnabled:l.isEnabled!==false,
-      intensity:clamp(l.intensity,0,1,0.6),speed:clamp(l.speed,0.1,3,1),reactsToAudio:false}));
+    .map(l=>{
+      const layer={id:UUID.test(l.id||'')?l.id.toUpperCase():crypto.randomUUID().toUpperCase(),kind:l.kind,isEnabled:l.isEnabled!==false,
+        intensity:clamp(l.intensity,0,1,0.6),speed:clamp(l.speed,0.1,3,1),reactsToAudio:false};
+      const mask=cleanMask(l.mask);
+      if(mask)layer.mask=mask;
+      const control=cleanSlider(l.artistControl);
+      if(control)layer.artistControl=control;
+      return layer;
+    });
   const c=manifest.clock;let clock=null;
   if(c&&typeof c==='object'){
     clock={isEnabled:true,style:CLOCK.styles.includes(c.style)?c.style:'Thin',placement:CLOCK.placements.includes(c.placement)?c.placement:'Top',
@@ -101,7 +125,7 @@ export function parseSceneManifest(json,totalBytes,expectedKind,manifestBytes=ne
   if(!m||m.format!==1)fail('This scene was made by a newer version of Aether.');
   if(!Array.isArray(m.files)||m.files.length<1||m.files.length>3)fail('The scene has an unexpected file list.');
   const headerBytes=16+manifestBytes;
-  let offset=headerBytes, media=null;
+  let offset=headerBytes, media=null, clip=null;
   for(const f of m.files){
     if(!f||!/^[A-Za-z0-9._-]{1,80}$/.test(f.name||'')||/^[.-]|[.-]$/.test(f.name)||!Number.isInteger(f.byteCount)||f.byteCount<1||!/^[0-9a-f]{64}$/.test(f.sha256||''))
       fail('The scene has an unexpected file list.');
@@ -110,13 +134,17 @@ export function parseSceneManifest(json,totalBytes,expectedKind,manifestBytes=ne
       if(media||!FORMATS[ext]||FORMATS[ext].kind==='Scene')fail('A scene must hold exactly one picture or video.');
       if(FORMATS[ext].kind!==expectedKind||m.kind!==expectedKind)fail('The scene’s picture or video does not match its settings.');
       media={offset,length:f.byteCount,extension:ext,sha256:f.sha256,contentType:FORMATS[ext].type};
+    }else if(f.role==='clip'){
+      if(clip||!CLIP.extensions.includes(ext))fail('The scene contains a file that is not allowed.');
+      if(f.byteCount>CLIP.maxBytes)fail('The preview clip in this scene is too large.');
+      clip={offset,length:f.byteCount,extension:ext};
     }else if(f.role!=='preview'||!['jpg','jpeg','png'].includes(ext))fail('The scene contains a file that is not allowed.');
     offset+=f.byteCount;
   }
   if(!media)fail('A scene must hold exactly one picture or video.');
   if(offset!==totalBytes)fail('The scene file is incomplete.');
   if(media.length>LIMITS.appMaxBytes)fail('The picture or video in this scene is too large.');
-  return {media,scene:sanitizeScene(m)};
+  return {media,...(clip?{clip}:{}),scene:sanitizeScene(m)};
 }
 
 async function checkStoredScene(env,id,row){
@@ -128,6 +156,11 @@ async function checkStoredScene(env,id,row){
   const parsed=parseSceneManifest(json,row.byte_count,row.kind,length);
   const magic=await env.SUBMISSIONS.get(fileKey(id),{range:{offset:parsed.media.offset,length:16}});
   if(!signatureMatches(parsed.media.extension,new Uint8Array(await magic.arrayBuffer())))fail('The picture or video inside the scene is not valid.');
+  if(parsed.clip){
+    const clipHead=await env.SUBMISSIONS.get(fileKey(id),{range:{offset:parsed.clip.offset,length:16}});
+    // A clip that isn't a real video is left out; the scene itself is still accepted.
+    if(!signatureMatches(parsed.clip.extension,new Uint8Array(await clipHead.arrayBuffer())))delete parsed.clip;
+  }
   await env.SUBMISSIONS.put(sceneKey(id),JSON.stringify(parsed),{httpMetadata:{contentType:'application/json'}});
   return parsed;
 }
@@ -328,6 +361,17 @@ function rangeOf(request,size){
   return start<=end?{offset:start,length:end-start+1}:null;
 }
 
+// Serves the preview clip inside a scene package under review (with range requests for <video>).
+async function sceneClip(request,env,row,clip){
+  const range=rangeOf(request,clip.length);
+  const object=await env.SUBMISSIONS.get(fileKey(row.id),{range:range?{offset:clip.offset+range.offset,length:range.length}:{offset:clip.offset,length:clip.length}});
+  if(!object)return json({error:'File not found'},404);
+  const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Accept-Ranges':'bytes',
+    'Content-Type':FORMATS[clip.extension].type,'Content-Security-Policy':"default-src 'none'; sandbox"};
+  if(range)return new Response(object.body,{status:206,headers:{...headers,'Content-Length':String(range.length),'Content-Range':`bytes ${range.offset}-${range.offset+range.length-1}/${clip.length}`}});
+  return new Response(object.body,{headers:{...headers,'Content-Length':String(clip.length)}});
+}
+
 async function media(request,env,row,which){
   // Under review, a scene's file is its package: serve the picture or video inside it instead.
   if(which==='file'&&row.extension==='aetherscene'&&row.status!=='published'){
@@ -372,7 +416,7 @@ export async function adminSubmissions(request,env,route,url){
       return json({publishing:await publishingOn(env)?'on':'off',emailConfigured:Boolean(env.RESEND_API_KEY),
         storageConnected:Boolean(env.SUBMISSIONS&&env.CATALOG),categories:CATEGORIES,submissions:rows.results.map(publicRow)});
     }
-    const m=route.match(/^admin\/submissions\/([0-9a-f-]{36})(?:\/(file|thumbnail|scene|approve|refuse))?$/);
+    const m=route.match(/^admin\/submissions\/([0-9a-f-]{36})(?:\/(file|thumbnail|scene|clip|approve|refuse))?$/);
     if(!m)return json({error:'Not found'},404);
     const [,id,action]=m;
     const row=await env.DB.prepare('SELECT * FROM submissions WHERE id=?').bind(id).first();
@@ -380,7 +424,14 @@ export async function adminSubmissions(request,env,route,url){
     if(request.method==='GET'&&action==='scene'){
       if(row.extension!=='aetherscene')return json({error:'Not a scene'},404);
       const scene=row.status==='published'||row.status==='refused'?null:await storedScene(env,row.id);
-      return json(scene?{scene:scene.scene,media:{extension:scene.media.extension,byteCount:scene.media.length}}:{scene:null});
+      return json(scene?{scene:scene.scene,media:{extension:scene.media.extension,byteCount:scene.media.length},
+        clip:scene.clip?{extension:scene.clip.extension,byteCount:scene.clip.length}:null}:{scene:null});
+    }
+    if(request.method==='GET'&&action==='clip'){
+      if(row.extension!=='aetherscene'||row.status==='published'||row.status==='refused')return json({error:'No preview clip'},404);
+      const scene=await storedScene(env,row.id);
+      if(!scene?.clip)return json({error:'No preview clip'},404);
+      return await sceneClip(request,env,row,scene.clip);
     }
     if(request.method==='GET'&&(action==='file'||action==='thumbnail')){
       if(row.status==='refused')return json({error:'The file was deleted after refusal.'},410);

@@ -1,4 +1,4 @@
-import { startScene } from './scene-preview.js?v=1';
+import { startScene } from './scene-preview.js?v=2';
 
 const canvas = document.getElementById('scene-demo-canvas');
 if (canvas) {

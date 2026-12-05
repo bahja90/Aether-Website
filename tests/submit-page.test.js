@@ -14,3 +14,9 @@ test('scripts and styles are revalidated on every visit',()=>{
   assert.match(h,/\/\*\.js\n  Cache-Control: public, max-age=0, must-revalidate/);
   assert.match(h,/\/\*\.css\n  Cache-Control: public, max-age=0, must-revalidate/);
 });
+test('submit page sends the subject position and loads the shared picker',()=>{
+  const js=readFileSync(new URL('../dist/submit.js',import.meta.url),'utf8'), html=readFileSync(new URL('../dist/submit.html',import.meta.url),'utf8');
+  assert.match(js,/import \{focusPicker\} from '\.\/focus-picker\.js\?v=\d+'/);
+  assert.match(js,/focusPoint:picker\?\.get\(\)\|\|undefined/);
+  assert.match(html,/id="focus-picker"/);assert.match(html,/focus-picker\.css\?v=\d+/);
+});

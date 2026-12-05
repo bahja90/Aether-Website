@@ -17,6 +17,8 @@ const RIBBON = ['#7CC4FF', '#9AA6FF', '#8E5BFF', '#E26BFF', '#FF9E7A'];
 
 let overview = null, subs = null, queueStatus = 'pending', currentId = null, refusing = null;
 let libKind = '';
+let focusDraft = null; // the reviewer's subject position for the selected submission (null = centre)
+const focusModule = () => import('/focus-picker.js?v=1');
 
 async function api(path, method = 'GET', payload) {
   const r = await fetch(path, { method, cache: 'no-store', headers: payload ? { 'Content-Type': 'application/json' } : {}, body: payload ? JSON.stringify(payload) : undefined });
@@ -172,6 +174,19 @@ function renderStage() {
   } else {
     screen.replaceChildren(mediaView);
   }
+  // Subject (0.64.3): where the artist marked the subject; the reviewer can move it before approving.
+  focusDraft = s.focusPoint || null;
+  $('#insp-subject').hidden = s.status === 'refused';
+  $('#insp-subject-hint').textContent = s.status === 'pending'
+    ? 'Ultrawide and portrait displays crop around this point. Move it if it misses the subject; Save or Approve keeps your change.'
+    : 'Ultrawide and portrait displays crop around this point.';
+  if (s.status !== 'refused') {
+    const id = s.id;
+    focusModule().then(({ focusPicker }) => {
+      if (currentId !== id) return;
+      focusPicker($('#insp-focus'), { src: thumb, point: focusDraft, disabled: s.status !== 'pending', onChange: (p) => { focusDraft = p; } });
+    }).catch(() => toast('The subject marker could not be loaded.', true));
+  } else $('#insp-focus').replaceChildren();
   $('#insp-status').textContent = { pending: 'Waiting for review', approved: 'Approved, waiting to publish', published: 'Live in the app', refused: 'Refused' }[s.status];
   $('#insp-status').className = `pill ${s.status}`;
   $('#insp-title').textContent = s.title;
@@ -190,7 +205,7 @@ function renderStage() {
   $('#decision').hidden = !editable;
   $('#approve').firstChild.textContent = subs.publishing === 'on' ? 'Approve and publish ' : 'Approve ';
 }
-function edits() { const f = $('#inspector').elements; return { title: f.title.value, authorName: f.authorName.value, category: f.category.value, tags: f.tags.value.split(',').map((t) => t.trim()).filter(Boolean) }; }
+function edits() { const f = $('#inspector').elements; return { title: f.title.value, authorName: f.authorName.value, category: f.category.value, tags: f.tags.value.split(',').map((t) => t.trim()).filter(Boolean), focusPoint: focusDraft }; }
 async function busy(work) {
   const buttons = $$('#decision button'); buttons.forEach((b) => (b.disabled = true));
   try { await work(); showError(''); } catch (e) { toast(e.message, true); } finally { buttons.forEach((b) => (b.disabled = false)); }
@@ -276,12 +291,39 @@ function renderLibrary() {
     const p = w.palette || {}, g = `linear-gradient(135deg, #${p.primary || '1D1947'}, #${p.secondary || '151236'} 60%, #${p.accent || '8E5BFF'})`;
     const img = el('img', { src: `/api/admin/catalog-thumbnail/${w.id}`, alt: '', loading: 'lazy' });
     img.onerror = () => img.remove(); // palette gradient stays as the tile
-    return el('li', { className: 'tile', style: { '--g': g } }, img, el('span', { className: 'kind', textContent: w.kind === 'Animated' ? 'Animated' : 'Still' }),
+    if (w.focusPoint) img.style.objectPosition = `${w.focusPoint.x * 100}% ${w.focusPoint.y * 100}%`;
+    const subject = el('button', { type: 'button', className: `set-subject${w.focusPoint ? ' marked' : ''}`, textContent: w.focusPoint ? 'Subject marked' : 'Mark subject',
+      ariaLabel: `${w.focusPoint ? 'Change' : 'Mark'} the subject of ${w.title}`, onclick: () => openFocus(w) });
+    return el('li', { className: 'tile', style: { '--g': g } }, img, subject, el('span', { className: 'kind', textContent: w.kind === 'Animated' ? 'Animated' : 'Still' }),
       el('div', { className: 'info' }, el('strong', { textContent: w.title }),
         el('small', {}, el('span', { textContent: author(w) }), el('span', { textContent: r ? `★ ${Number(r.average).toFixed(1)} (${r.count})` : 'Not rated' }), el('span', { textContent: `↓ ${d}` }), el('span', { textContent: `Kept ${k}`, title: 'Kept on a desktop for a day' }))));
   }));
   $('#download-note').textContent = overview.definitions?.downloads || '';
 }
+// Subject of a wallpaper already in the catalog (0.64.3): saved straight into catalog.json.
+let focusEditing = null, focusEditDraft = null;
+async function openFocus(w) {
+  focusEditing = w; focusEditDraft = w.focusPoint || null;
+  $('#focus-title').textContent = w.title; $('#focus-error').textContent = '';
+  try {
+    const { focusPicker } = await focusModule();
+    focusPicker($('#focus-edit'), { src: `/api/admin/catalog-thumbnail/${w.id}`, point: focusEditDraft, onChange: (p) => { focusEditDraft = p; } });
+  } catch { toast('The subject marker could not be loaded.', true); return; }
+  $('#focus-dialog').showModal(); $('#focus-edit .focus-dot')?.focus();
+}
+$('#focus-cancel').onclick = () => $('#focus-dialog').close();
+$('#focus-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const w = focusEditing, save = $('#focus-save'); if (!w) return;
+  save.disabled = true;
+  try {
+    const r = await api(`/api/admin/catalog/${encodeURIComponent(w.id)}/focus`, 'PUT', { focusPoint: focusEditDraft });
+    // The overview's catalog can be cached for a minute, so update the local copy now.
+    if (r.focusPoint) w.focusPoint = r.focusPoint; else delete w.focusPoint;
+    $('#focus-dialog').close(); renderLibrary();
+    toast(!r.changed ? 'Nothing changed.' : r.focusPoint ? `Subject of “${w.title}” saved in the catalog.` : `“${w.title}” uses the centre again.`);
+  } catch (err) { $('#focus-error').textContent = err.message; } finally { save.disabled = false; }
+});
 for (const s of ['#search', '#category', '#sort']) $(s).addEventListener('input', renderLibrary);
 for (const b of $$('.chips button')) b.onclick = () => { libKind = b.dataset.kind; for (const o of $$('.chips button')) o.setAttribute('aria-pressed', String(o === b)); renderLibrary(); };
 

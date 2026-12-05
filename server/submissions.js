@@ -33,6 +33,16 @@ const control=/[\u0000-\u001f\u007f]/;
 const clean=(v,max)=>typeof v==='string'?v.trim().replace(/\s+/g,' ').slice(0,max+1):'';
 class Invalid extends Error{}
 const fail=message=>{throw new Invalid(message);};
+// Focus point (0.64.3): where the subject sits, 0…1 from the top-left. Missing or null means "not
+// marked" (the app keeps the centre). Anything else must be two finite numbers from 0 to 1, because
+// the app decodes the whole catalog at once and one malformed entry would hide every wallpaper.
+export function cleanFocus(p){
+  if(p===undefined||p===null)return null;
+  const ok=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1;
+  if(typeof p!=='object'||!ok(p.x)||!ok(p.y))fail('The subject position is invalid. Reset it and mark it again.');
+  return {x:Math.round(p.x*1000)/1000,y:Math.round(p.y*1000)/1000};
+}
+const validFocus=p=>p===undefined||(p!==null&&typeof p==='object'&&Object.keys(p).length===2&&['x','y'].every(k=>typeof p[k]==='number'&&Number.isFinite(p[k])&&p[k]>=0&&p[k]<=1));
 
 export function validateMetadata(b){
   const author_name=clean(b.authorName,100), title=clean(b.title,100), author_email=clean(b.authorEmail,254).toLowerCase();
@@ -62,9 +72,11 @@ export function validateMetadata(b){
   if(!['primary','secondary','accent'].every(k=>/^[0-9A-F]{6}$/i.test(p[k]||'')))fail('Could not read the colours of the file.');
   if(!['no','yes'].includes(b.aiTools))fail('Tell us whether AI tools were used.');
   if(b.rights!==true)fail('Confirm that you made this work and may share it.');
+  const focus=cleanFocus(b.focusPoint);
   return {author_name,author_email,author_url,title,category:b.category,tags,description,ai_tools:b.aiTools,kind,extension,
     content_type:format.type,byte_count:b.byteCount,sha256:b.sha256,pixel_width:w,pixel_height:h,
-    palette:{primary:p.primary.toUpperCase(),secondary:p.secondary.toUpperCase(),accent:p.accent.toUpperCase()}};
+    palette:{primary:p.primary.toUpperCase(),secondary:p.secondary.toUpperCase(),accent:p.accent.toUpperCase()},
+    focus_x:focus?focus.x:null,focus_y:focus?focus.y:null};
 }
 
 // Magic-byte check on the stored file, so a renamed file cannot pass as an image or video.
@@ -206,9 +218,9 @@ export async function publicSubmissions(request,env,route,url){
       if(open.n>=LIMITS.openSubmissions||open.bytes+meta.byte_count>LIMITS.stagingBytes)
         return json({error:'The review queue is full right now. Please try again in a few days.'},503);
       const id=crypto.randomUUID(), token=randomHex(32);
-      await env.DB.prepare(`INSERT INTO submissions(id,author_name,author_email,author_url,title,category,tags,description,ai_tools,kind,extension,content_type,byte_count,sha256,pixel_width,pixel_height,palette,upload_token_hash,rights_confirmed_at,ip_hash)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,meta.author_name,meta.author_email,meta.author_url,meta.title,meta.category,JSON.stringify(meta.tags),meta.description,meta.ai_tools,
-        meta.kind,meta.extension,meta.content_type,meta.byte_count,meta.sha256,meta.pixel_width,meta.pixel_height,JSON.stringify(meta.palette),await hash(token),now(),ipHash).run();
+      await env.DB.prepare(`INSERT INTO submissions(id,author_name,author_email,author_url,title,category,tags,description,ai_tools,kind,extension,content_type,byte_count,sha256,pixel_width,pixel_height,palette,upload_token_hash,rights_confirmed_at,ip_hash,focus_x,focus_y)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,meta.author_name,meta.author_email,meta.author_url,meta.title,meta.category,JSON.stringify(meta.tags),meta.description,meta.ai_tools,
+        meta.kind,meta.extension,meta.content_type,meta.byte_count,meta.sha256,meta.pixel_width,meta.pixel_height,JSON.stringify(meta.palette),await hash(token),now(),ipHash,meta.focus_x,meta.focus_y).run();
       const upload=await env.SUBMISSIONS.createMultipartUpload(uploadKey(id),{httpMetadata:{contentType:meta.content_type}});
       await env.DB.prepare('UPDATE submissions SET upload_id=? WHERE id=?').bind(upload.uploadId,id).run();
       return json({id,token,partSize:LIMITS.partSize,parts:partCount(meta.byte_count)},201);
@@ -282,6 +294,8 @@ export function catalogEntry(row,wallpaperID,variantID,base=ASSET_BASE,scene=nul
     remoteAsset:{url:`${base}/${stem}.${media.extension}`,thumbnailURL:`${base}/${stem}-preview.jpg`,sha256:media.sha256,byteCount:media.length},
     tags:JSON.parse(row.tags),author:row.author_name};
   if(scene&&(scene.scene.layers.length||scene.scene.clock))entry.scene=scene.scene;
+  // Read by app 0.63+; older versions ignore unknown keys.
+  if(row.focus_x!=null&&row.focus_y!=null)entry.focusPoint={x:row.focus_x,y:row.focus_y};
   return entry;
 }
 
@@ -295,6 +309,7 @@ export function validateEntry(w){
     &&/^[0-9a-f]{64}$/.test(a.sha256)&&Number.isInteger(a.byteCount)&&a.byteCount>0&&a.byteCount<=LIMITS.appMaxBytes
     &&w.variants.length>=1&&w.variants.length<=10&&w.variants.every(v=>v.pixelWidth>=1&&v.pixelWidth<=16384&&v.pixelHeight>=1&&v.pixelHeight<=16384)
     &&(w.kind==='Static'?['png','jpg','jpeg','heic','webp']:['mp4','mov','m4v']).includes(ext(a.url))
+    &&validFocus(w.focusPoint)
     &&(w.scene===undefined||(Array.isArray(w.scene.layers)&&w.scene.layers.length<=4&&w.scene.layers.every(l=>SCENE_EFFECTS.includes(l.kind))));
 }
 
@@ -304,15 +319,43 @@ async function copyObject(from,fromKey,to,toKey,options={}){
   await to.put(toKey,object.body,{httpMetadata:object.httpMetadata,...options});
 }
 
+// Keeps the previous manifest so any change can be rolled back by copying it back.
+async function writeCatalog(env,previousText,catalog){
+  await env.CATALOG.put(`catalog-backups/catalog-${new Date().toISOString().replace(/[:.]/g,'-')}.json`,previousText,{httpMetadata:{contentType:'application/json'}});
+  await env.CATALOG.put(CATALOG_KEY,JSON.stringify(catalog,null,1),{httpMetadata:{contentType:'application/json',cacheControl:'public, max-age=60'}});
+}
+async function readCatalog(env){
+  if(!env.CATALOG)throw new Error('The public storage bucket is not connected.');
+  const current=await env.CATALOG.get(CATALOG_KEY);
+  if(!current)throw new Error('catalog.json was not found in the public bucket.');
+  const text=await current.text(), catalog=JSON.parse(text);
+  if(catalog.version!==3||!Array.isArray(catalog.wallpapers))throw new Error('catalog.json has an unexpected format.');
+  return {text,catalog};
+}
+
+// The owner marks (or clears) the subject of a wallpaper already in the catalog, from the
+// Observatory's Library. Only that entry's focusPoint changes; the old catalog is backed up first.
+export async function setCatalogFocus(env,wallpaperID,point){
+  const focus=cleanFocus(point);
+  const {text,catalog}=await readCatalog(env);
+  const entry=catalog.wallpapers.find(w=>typeof w.id==='string'&&w.id.toLowerCase()===String(wallpaperID).toLowerCase());
+  if(!entry)return null;
+  const same=focus?entry.focusPoint?.x===focus.x&&entry.focusPoint?.y===focus.y:entry.focusPoint===undefined;
+  if(same)return {focusPoint:focus,changed:false};
+  const updated={...entry};
+  if(focus)updated.focusPoint=focus;else delete updated.focusPoint;
+  if(!validateEntry(updated))fail('This wallpaper’s catalog entry did not pass the catalog check, so nothing was changed.');
+  catalog.wallpapers=catalog.wallpapers.map(w=>w===entry?updated:w);
+  await writeCatalog(env,text,catalog);
+  return {focusPoint:focus,changed:true};
+}
+
 // Publishes approved submissions into catalog.json, oldest first, a batch per request.
 export async function publishApproved(env){
   if(!env.CATALOG)throw new Error('The public storage bucket is not connected.');
   const rows=(await env.DB.prepare("SELECT * FROM submissions WHERE status='approved' ORDER BY decided_at LIMIT ?").bind(LIMITS.batch).all()).results;
   if(!rows.length)return {published:0,remaining:0};
-  const current=await env.CATALOG.get(CATALOG_KEY);
-  if(!current)throw new Error('catalog.json was not found in the public bucket.');
-  const text=await current.text(), catalog=JSON.parse(text);
-  if(catalog.version!==3||!Array.isArray(catalog.wallpapers))throw new Error('catalog.json has an unexpected format.');
+  const {text,catalog}=await readCatalog(env);
   const done=[];
   for(const row of rows){
     if(catalog.wallpapers.length>=LIMITS.catalogEntries)break;
@@ -335,9 +378,7 @@ export async function publishApproved(env){
     done.push({row,entry});
   }
   if(!done.length)return {published:0,remaining:rows.length,error:'The catalog is full (1,000 wallpapers).'};
-  // Keep the previous manifest so any publish can be rolled back by copying it back.
-  await env.CATALOG.put(`catalog-backups/catalog-${new Date().toISOString().replace(/[:.]/g,'-')}.json`,text,{httpMetadata:{contentType:'application/json'}});
-  await env.CATALOG.put(CATALOG_KEY,JSON.stringify(catalog,null,1),{httpMetadata:{contentType:'application/json',cacheControl:'public, max-age=60'}});
+  await writeCatalog(env,text,catalog);
   for(const {row,entry} of done){
     const sent=await sendEmail(env,{to:row.author_email,...templates.live(row)});
     await env.DB.prepare("UPDATE submissions SET status='published',published_at=?,wallpaper_id=?,public_url=?,decision_email=? WHERE id=?")
@@ -352,6 +393,7 @@ const publishingOn=async env=>(await env.DB.prepare("SELECT value FROM settings 
 const publicRow=r=>({id:r.id,status:r.status,authorName:r.author_name,authorEmail:r.author_email,authorURL:r.author_url,title:r.title,
   category:r.category,tags:JSON.parse(r.tags),description:r.description,aiTools:r.ai_tools,rightsConfirmedAt:r.rights_confirmed_at,kind:r.kind,extension:r.extension,byteCount:r.byte_count,
   pixelWidth:r.pixel_width,pixelHeight:r.pixel_height,refusalReason:r.refusal_reason,wallpaperID:r.wallpaper_id,
+  focusPoint:r.focus_x!=null&&r.focus_y!=null?{x:r.focus_x,y:r.focus_y}:null,
   receivedEmail:r.received_email,decisionEmail:r.decision_email,submittedAt:r.submitted_at,decidedAt:r.decided_at,publishedAt:r.published_at});
 
 function rangeOf(request,size){
@@ -408,6 +450,12 @@ export async function adminSubmissions(request,env,route,url){
       await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('publishing',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(b.value).run();
       return json({publishing:b.value,...(b.value==='on'?await publishApproved(env):{})});
     }
+    const focusRoute=route.match(/^admin\/catalog\/([A-Za-z0-9-]{1,80})\/focus$/);
+    if(focusRoute&&request.method==='PUT'){
+      const b=await body(request);
+      const result=await setCatalogFocus(env,focusRoute[1],b.focusPoint);
+      return result?json(result):json({error:'This wallpaper is not in the catalog.'},404);
+    }
     if(route==='admin/submissions/publish'&&request.method==='POST'){
       if(!await publishingOn(env))return json({error:'Publishing is switched off.'},409);
       return json(await publishApproved(env));
@@ -447,6 +495,9 @@ export async function adminSubmissions(request,env,route,url){
         palette:JSON.parse(row.palette),aiTools:row.ai_tools,rights:true});
       await env.DB.prepare('UPDATE submissions SET author_name=?,title=?,category=?,tags=?,description=? WHERE id=?')
         .bind(edited.author_name,edited.title,edited.category,JSON.stringify(edited.tags),edited.description,id).run();
+      // The reviewer can move or clear the artist's focus point; leaving the key out keeps it.
+      if('focusPoint' in b){const focus=cleanFocus(b.focusPoint);
+        await env.DB.prepare('UPDATE submissions SET focus_x=?,focus_y=? WHERE id=?').bind(focus?focus.x:null,focus?focus.y:null,id).run();}
       return json({updated:true});
     }
     if(request.method==='POST'&&action==='approve'){

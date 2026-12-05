@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f5f5fa"><meta name="description" content="Share your still or animated wallpaper with Aether Engine users on the Mac."><title>Submit your wallpaper — Aether Art</title><link rel="stylesheet" href="site.css?v=2"><link rel="icon" href="assets/aether-monogram.png"><meta name="theme-color" content="#0E0C24"><link rel="stylesheet" href="submit.css?v=6"></head><body>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f5f5fa"><meta name="description" content="Share your still or animated wallpaper with Aether Engine users on the Mac."><title>Submit your wallpaper — Aether Art</title><link rel="stylesheet" href="site.css?v=2"><link rel="icon" href="assets/aether-monogram.png"><meta name="theme-color" content="#0E0C24"><link rel="stylesheet" href="submit.css?v=7"><link rel="stylesheet" href="focus-picker.css?v=1"></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar">
   <a class="mark" href="/" aria-label="Aether Engine home"><img src="assets/aether-monogram.png" alt="" width="28" height="28"><span>Aether Engine</span></a>
@@ -29,7 +29,10 @@
 <label>Made with AI tools?<select name="aiTools" required><option value="">Choose</option><option value="no">No, made without AI image or video tools</option><option value="yes">Yes, AI tools were used</option></select></label>
 <label class="drop" id="drop">File<input name="file" type="file" required accept=".png,.jpg,.jpeg,.heic,.webp,.mp4,.mov,.m4v,.aetherscene,image/png,image/jpeg,image/heic,image/webp,video/mp4,video/quicktime">
 <span>Choose or drop a file: PNG, JPEG, HEIC or WebP image, MP4/MOV video (H.264 or HEVC), or an Aether scene (.aetherscene from Studio, with your effects and clock). At least 3840 × 2160 (4K), up to 2 GB. Large files upload in parts and resume after short connection drops. <a href="scenes.html">How to make a scene</a></span></label>
-<div id="preview" class="preview" hidden><img id="preview-image" alt="Preview of your wallpaper"><p id="file-info"></p></div>
+<div id="preview" class="preview" hidden><p id="file-info"></p>
+<div class="focus-step"><p class="focus-title">Mark the subject <span class="optional">(optional)</span></p>
+<p class="focus-help">Ultrawide and portrait screens show only part of your picture. Click or drag on the main subject so Aether keeps it in view. If you skip this, the centre is kept. On a keyboard, select the dot and use the arrow keys.</p>
+<div id="focus-picker" role="group" aria-label="Preview of your wallpaper with the subject marker"></div></div></div>
 </fieldset>
 <label class="check"><input name="rights" type="checkbox" required> <span>I made this work, or own all rights to it, and agree to the <a href="content-terms.html" target="_blank">contribution terms</a>. It contains no one else’s copyrighted material, trademarks or real people without permission, and no sexual, violent or hateful content.</span></label>
 <div id="message" role="status" aria-live="polite"></div>
@@ -44,5 +47,5 @@
     <a href="content-terms.html">Content terms</a><a href="copyright.html">Copyright and reports</a><a href="brand.html">Our identity</a>
   </nav>
   <p>© 2026 Mohamed Babiker. Mac, MacBook Air, MacBook Pro, iMac, Studio Display and Pro Display XDR are trademarks of Apple Inc.</p>
-</footer><script src="submit.js?v=5" type="module"></script>
+</footer><script src="submit.js?v=6" type="module"></script>
 </body></html>

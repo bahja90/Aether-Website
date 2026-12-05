@@ -7,7 +7,7 @@
 <title>Aether Observatory</title>
 <link rel="icon" href="/assets/aether-monogram.png">
 <link rel="preload" href="/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/admin/admin.css?v=9">
+<link rel="stylesheet" href="/admin/admin.css?v=10"><link rel="stylesheet" href="/focus-picker.css?v=1">
 </head>
 <body>
 <header class="command">
@@ -89,6 +89,11 @@
           <label>Category<select name="category"></select></label>
           <label>Tags, separated by commas<input name="tags"></label>
         </div>
+        <section class="subject" id="insp-subject" aria-labelledby="insp-subject-title">
+          <h3 id="insp-subject-title">Subject</h3>
+          <p class="hint" id="insp-subject-hint"></p>
+          <div id="insp-focus"></div>
+        </section>
         <dl class="facts" id="insp-facts"></dl>
         <p class="note" id="insp-note"></p>
         <div class="decision" id="decision">
@@ -177,7 +182,16 @@
     <div class="dialog-actions"><button value="cancel">Cancel</button><button value="confirm" class="approve">I’ve updated it. Turn on</button></div>
   </form>
 </dialog>
+<dialog id="focus-dialog" class="focus-dialog">
+  <form method="dialog" id="focus-form">
+    <h3>Subject of “<span id="focus-title"></span>”</h3>
+    <p>Ultrawide and portrait displays crop around this point (Aether 0.63 and later). Saving changes the live catalog straight away; the previous catalog is backed up first.</p>
+    <div id="focus-edit"></div>
+    <p id="focus-error" class="dialog-error" role="alert"></p>
+    <div class="dialog-actions"><button type="button" id="focus-cancel">Cancel</button><button id="focus-save" class="approve" type="submit">Save</button></div>
+  </form>
+</dialog>
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/admin/admin.js?v=9" defer></script>
+<script src="/admin/admin.js?v=10" defer></script>
 </body>
 </html>

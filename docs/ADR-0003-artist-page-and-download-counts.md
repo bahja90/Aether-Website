@@ -14,6 +14,6 @@ Artists had no way to follow their own work: the only numbers were a weekly emai
 
 ## Consequences
 
-- Migration `0006-artist-access.sql`; the privacy policy describes the count and the sign-in. App Store privacy answers: "Usage Data → Product Interaction, not linked to the user, not used for tracking" (to be set in App Store Connect by the owner before 0.64 is submitted).
+- Migration `0006-artist-access.sql`; the privacy policy describes the count and the sign-in. App privacy: the app already declares Product Interaction in `PrivacyInfo.xcprivacy` (for the opt-in usage records); the owner confirms the App Store Connect answers list it before 0.64 is submitted.
 - Sign-in depends on Resend (`RESEND_API_KEY`); its free plan stops sending at its limits and does not bill.
 - No new Cloudflare service.

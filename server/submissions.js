@@ -22,8 +22,9 @@ export const CLIP={extensions:['mp4','mov','m4v'],maxBytes:40*1024*1024};
 const CLOCK={styles:['Thin','Bold Aurora','Rounded','Editorial'],placements:['Top','Center','Bottom Left','Bottom Right','Top Left','Top Right'],
   colors:['White','Warm White','Aurora','Sunset','Ice','Gold','Dark Ink']};
 const SCENE_MAGIC='AETHERSCENE1';
-// 500 MB stays below the app's 512 MiB catalog asset limit (RemoteWallpaperCatalog.maximumAssetBytes, 0.54 and 0.55).
-export const LIMITS={minLong:3840,minShort:2160,maxBytes:500*1024*1024,partSize:50*1024*1024,appMaxBytes:512*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
+// Up to 2 GB (owner's decision, 5 December 2026): Aether 0.56 and later accept 2 GiB catalog assets
+// (RemoteWallpaperCatalog.maximumAssetBytes). 2,000 MiB stays just below that.
+export const LIMITS={minLong:3840,minShort:2160,maxBytes:2000*1024*1024,partSize:50*1024*1024,appMaxBytes:2*1024*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
 // 0.54 trusts only r2.dev for assets; keep new entries there until 0.54 is retired (Packaging/R2_CATALOG.md in the app repo).
 const ASSET_BASE='https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev';
 const CATALOG_KEY='catalog.json';
@@ -51,7 +52,7 @@ export function validateMetadata(b){
   if(!format)fail('Use a PNG, JPEG, HEIC or WebP image, an MP4, MOV or M4V video, or an Aether scene.');
   const kind=format.kind==='Scene'?b.sceneKind:format.kind;
   if(!['Static','Animated'].includes(kind))fail('This scene does not say whether it holds a picture or a video. Export it again from Aether.');
-  if(!Number.isInteger(b.byteCount)||b.byteCount<1||b.byteCount>LIMITS.maxBytes)fail('The file must be 500 MB or smaller.');
+  if(!Number.isInteger(b.byteCount)||b.byteCount<1||b.byteCount>LIMITS.maxBytes)fail('The file must be 2 GB or smaller.');
   if(typeof b.sha256!=='string'||!/^[0-9a-f]{64}$/.test(b.sha256))fail('The file fingerprint is missing. Reload the page and try again.');
   const w=b.pixelWidth,h=b.pixelHeight;
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>16384||h>16384)fail('Could not read the image size.');

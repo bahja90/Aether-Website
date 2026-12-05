@@ -66,7 +66,7 @@ async function prepare(file){
   const extension=file.name.split('.').pop().toLowerCase();
   const scene=extension==='aetherscene'?await readScene(file):null, kind=scene?scene.kind:formats[extension];
   if(!kind)throw new Error('Use a PNG, JPEG, HEIC or WebP image, an MP4, MOV or M4V video, or an Aether scene.');
-  if(file.size>500*1024*1024)throw new Error(`This file is ${(file.size/1048576).toFixed(0)} MB. The limit is 500 MB — try a shorter loop or a higher-compression export (HEVC for video).`);
+  if(file.size>2000*1024*1024)throw new Error(`This file is ${(file.size/1048576).toFixed(0)} MB. The limit is 2 GB. Try a shorter loop or a smaller export (HEVC for video).`);
   say('Checking your file…');
   const url=URL.createObjectURL(scene?scene.media:file);
   try{

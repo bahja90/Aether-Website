@@ -84,7 +84,7 @@ test('metadata validation explains each problem',()=>{
   const file=png(4000);
   assert.deepEqual(validateMetadata(meta(file)).tags,['Sea','Night'],'tags are trimmed and de-duplicated');
   for(const [extra,pattern] of [[{authorEmail:'nope'},/email/],[{pixelWidth:2560,pixelHeight:1440},/3840 × 2160/],[{pixelWidth:3840,pixelHeight:2000},/4K/],[{rights:false},/Confirm/],[{aiTools:undefined},/AI tools/],
-    [{extension:'exe'},/PNG/],[{tags:['a','b','c','d','e','f']},/5 tags/],[{category:'Weapons'},/category/],[{authorURL:'javascript:alert(1)'},/https/],[{byteCount:501*1024*1024},/500 MB/]])
+    [{extension:'exe'},/PNG/],[{tags:['a','b','c','d','e','f']},/5 tags/],[{category:'Weapons'},/category/],[{authorURL:'javascript:alert(1)'},/https/],[{byteCount:2001*1024*1024},/2 GB/]])
     assert.throws(()=>validateMetadata(meta(file,extra)),pattern);
 });
 

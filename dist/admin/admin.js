@@ -28,7 +28,7 @@ const toast = (text, bad = false) => { const t = el('div', { className: `toast${
 const showError = (text) => { $('#error').hidden = !text; $('#error').textContent = text || ''; };
 
 // ---------- routing ----------
-const VIEWS = ['today', 'review', 'library', 'audience', 'reports'];
+const VIEWS = ['today', 'review', 'library', 'audience', 'artists', 'reports'];
 function route() {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
   for (const v of $$('.view')) v.hidden = v.dataset.view !== view;
@@ -261,6 +261,7 @@ function renderLibrary() {
   if (!overview) return;
   const ratings = new Map(overview.ratings.map((x) => [x.wallpaper_id.toLowerCase(), x]));
   const downloads = new Map(overview.downloads.map((x) => [x.wallpaper_id.toLowerCase(), Number(x.count)]));
+  const keeps = new Map((overview.keeps || []).map((x) => [x.wallpaper_id.toLowerCase(), Number(x.count)]));
   const all = overview.wallpapers, author = (w) => w.author || 'Aether';
   const select = $('#category'), previous = select.value;
   while (select.options.length > 1) select.remove(1);
@@ -268,16 +269,16 @@ function renderLibrary() {
   select.value = previous;
   const q = $('#search').value.toLowerCase(), sort = $('#sort').value;
   const list = all.filter((w) => (!select.value || w.category === select.value) && (!libKind || w.kind === libKind) && `${w.title} ${(w.tags || []).join(' ')} ${author(w)}`.toLowerCase().includes(q))
-    .map((w) => ({ w, r: ratings.get(w.id.toLowerCase()), d: downloads.get(w.id.toLowerCase()) || 0 }))
-    .sort((a, b) => sort === 'title' ? a.w.title.localeCompare(b.w.title) : sort === 'rating' ? (b.r?.average || 0) - (a.r?.average || 0) : b.d - a.d);
+    .map((w) => ({ w, r: ratings.get(w.id.toLowerCase()), d: downloads.get(w.id.toLowerCase()) || 0, k: keeps.get(w.id.toLowerCase()) || 0 }))
+    .sort((a, b) => sort === 'title' ? a.w.title.localeCompare(b.w.title) : sort === 'rating' ? (b.r?.average || 0) - (a.r?.average || 0) : sort === 'keeps' ? b.k - a.k : b.d - a.d);
   $('#library-summary').textContent = `${list.length} of ${all.length} wallpapers · updated ${new Date(overview.asOf).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-  $('#tiles').replaceChildren(...list.map(({ w, r, d }) => {
+  $('#tiles').replaceChildren(...list.map(({ w, r, d, k }) => {
     const p = w.palette || {}, g = `linear-gradient(135deg, #${p.primary || '1D1947'}, #${p.secondary || '151236'} 60%, #${p.accent || '8E5BFF'})`;
     const img = el('img', { src: `/api/admin/catalog-thumbnail/${w.id}`, alt: '', loading: 'lazy' });
     img.onerror = () => img.remove(); // palette gradient stays as the tile
     return el('li', { className: 'tile', style: { '--g': g } }, img, el('span', { className: 'kind', textContent: w.kind === 'Animated' ? 'Animated' : 'Still' }),
       el('div', { className: 'info' }, el('strong', { textContent: w.title }),
-        el('small', {}, el('span', { textContent: author(w) }), el('span', { textContent: r ? `★ ${Number(r.average).toFixed(1)} (${r.count})` : 'Not rated' }), el('span', { textContent: `↓ ${d}` }))));
+        el('small', {}, el('span', { textContent: author(w) }), el('span', { textContent: r ? `★ ${Number(r.average).toFixed(1)} (${r.count})` : 'Not rated' }), el('span', { textContent: `↓ ${d}` }), el('span', { textContent: `Kept ${k}`, title: 'Kept on a desktop for a day' }))));
   }));
   $('#download-note').textContent = overview.definitions?.downloads || '';
 }
@@ -295,6 +296,42 @@ function renderAudience() {
   $('#purchases').textContent = p.status === 'connected' ? `${p.units} sold (${p.date})` : 'Not connected';
   $('#sales-note').textContent = (p.message || '') + (p.proceeds ? ' ' + Object.entries(p.proceeds).map(([c, v]) => `${c} ${Number(v).toFixed(2)}`).join(', ') : '');
 }
+
+// ---------- Artists ----------
+let artists = null;
+async function loadArtists() {
+  try { artists = await api('/api/admin/artists'); } catch (e) { artists = null; $('#artists-note').textContent = e.message; }
+  renderArtists();
+}
+function renderArtists() {
+  if (!artists) return;
+  const select = $('#featured-artist');
+  while (select.options.length > 1) select.remove(1);
+  for (const a of artists.artists) select.add(new Option(a.name, a.name));
+  select.value = artists.featured || '';
+  const last = artists.lastEmailed ? new Date(artists.lastEmailed) : null;
+  const button = $('#email-artists');
+  button.disabled = !artists.emailConfigured || !artists.artists.length || (last && Date.now() - last < 7 * 864e5);
+  $('#artists-note').textContent = !artists.emailConfigured ? 'Email is not set up, so artists can’t be emailed yet.'
+    : last ? `Last emailed ${last.toLocaleDateString()}. You can email them again a week later.` : 'Each artist gets one email with the numbers for their wallpapers.';
+  $('#artist-list').replaceChildren(...(artists.artists.length ? artists.artists.map((a) => el('li', {},
+    el('div', { className: 'who' }, el('strong', { textContent: a.name }), el('small', { textContent: a.email })),
+    el('p', { className: 'totals', textContent: `${a.wallpapers.length} ${a.wallpapers.length === 1 ? 'wallpaper' : 'wallpapers'} · ↓ ${a.downloads} · Kept ${a.keeps}` }),
+    el('ul', {}, ...a.wallpapers.map((w) => el('li', { textContent: `${w.title}: ↓ ${w.downloads} · Kept ${w.keeps}` })))))
+    : [el('li', { className: 'empty-list', textContent: 'No published artists yet. Artists appear here once their work is live.' })]));
+}
+$('#featured-artist').onchange = async (event) => {
+  const name = event.target.value;
+  try { await api('/api/admin/settings/featured-artist', 'PUT', { name }); artists.featured = name; toast(name ? `${name} is featured on the homepage` : 'No featured artist'); }
+  catch (e) { toast(e.message, true); event.target.value = artists.featured || ''; }
+};
+$('#email-artists').onclick = async () => {
+  if (!confirm('Email every published artist their numbers now?')) return;
+  $('#email-artists').disabled = true;
+  try { const r = await api('/api/admin/artists/email', 'POST', {}); toast(`Emailed ${r.sent} ${r.sent === 1 ? 'artist' : 'artists'}${r.failed ? `, ${r.failed} failed` : ''}`); }
+  catch (e) { toast(e.message, true); }
+  await loadArtists();
+};
 
 // ---------- Reports ----------
 function renderReports() {
@@ -325,7 +362,7 @@ async function loadSubs() {
 }
 async function refresh() {
   $('#refresh').disabled = true;
-  await Promise.all([loadOverview(), loadSubs()]);
+  await Promise.all([loadOverview(), loadSubs(), loadArtists()]);
   renderStatus(); renderToday(); renderLibrary(); renderAudience(); renderReports(); drawCharts();
   $('#refresh').disabled = false;
 }

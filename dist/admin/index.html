@@ -7,7 +7,7 @@
 <title>Aether Observatory</title>
 <link rel="icon" href="/assets/aether-monogram.png">
 <link rel="preload" href="/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/admin/admin.css?v=8">
+<link rel="stylesheet" href="/admin/admin.css?v=9">
 </head>
 <body>
 <header class="command">
@@ -17,6 +17,7 @@
     <a href="#review" data-view="review">Review <b class="count" id="pending-count" hidden></b></a>
     <a href="#library" data-view="library">Library</a>
     <a href="#audience" data-view="audience">Audience</a>
+    <a href="#artists" data-view="artists">Artists</a>
     <a href="#reports" data-view="reports">Reports <b class="count" id="report-count" hidden></b></a>
   </nav>
   <div class="controls">
@@ -112,7 +113,7 @@
         <button data-kind="" aria-pressed="true">All</button><button data-kind="Static" aria-pressed="false">Still</button><button data-kind="Animated" aria-pressed="false">Animated</button>
       </div>
       <select id="sort" aria-label="Sort">
-        <option value="downloads">Most downloaded</option><option value="rating">Best rated</option><option value="title">Title</option>
+        <option value="downloads">Most downloaded</option><option value="keeps">Most kept</option><option value="rating">Best rated</option><option value="title">Title</option>
       </select>
     </div>
     <ul class="tiles" id="tiles"></ul>
@@ -137,6 +138,18 @@
         <p class="note">Verified sales live in <a href="https://appstoreconnect.apple.com/" target="_blank" rel="noopener">App Store Connect</a>. Nothing here is estimated.</p>
       </div>
     </div>
+  </section>
+
+  <!-- Artists -->
+  <section class="view" id="view-artists" data-view="artists" aria-labelledby="artists-title" hidden>
+    <div class="view-head"><h1 id="artists-title">Artists</h1><p>How often each artist's published work is downloaded and kept. Only Macs that opted in to anonymous statistics are counted.</p></div>
+    <div class="artist-tools">
+      <label for="featured-artist">Featured on the homepage</label>
+      <select id="featured-artist"><option value="">No featured artist</option></select>
+      <button type="button" id="email-artists">Email artists their numbers</button>
+      <p class="note" id="artists-note"></p>
+    </div>
+    <ul class="artist-list" id="artist-list"></ul>
   </section>
 
   <!-- Reports -->
@@ -165,6 +178,6 @@
   </form>
 </dialog>
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/admin/admin.js?v=8" defer></script>
+<script src="/admin/admin.js?v=9" defer></script>
 </body>
 </html>

@@ -118,6 +118,18 @@ export function startScene(canvas, scene = {}, { trail = false, reduced = false 
         ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
         break;
       }
+      case 'Sound Visualiser': {
+        // The app moves these bars with music from the microphone; here they move with made-up sound.
+        const bars = 56, bw = w / bars;
+        for (let i = 0; i < bars; i++) {
+          const level = 0.35 + 0.3 * Math.sin(t / 470 + i * 0.9) * Math.sin(t / 830 + i * 0.37);
+          const bh = h * level * (0.12 + 0.22 * k);
+          const g = ctx.createLinearGradient(0, h, 0, h - bh);
+          g.addColorStop(0, 'rgba(143,117,255,0.85)'); g.addColorStop(1, 'rgba(255,158,122,0.85)');
+          ctx.fillStyle = g; ctx.fillRect(i * bw + bw * 0.2, h - bh, bw * 0.6, bh);
+        }
+        break;
+      }
       default: break; // Ripple, shimmer, sway, pulse and bloom move the picture itself (app only).
     }
   }

@@ -255,6 +255,34 @@ test('scene settings are cleaned: unknown effects, odd values and names are drop
   assert.deepEqual(sanitizeScene({layers:'nope',clock:'x'}),{layers:[]});
 });
 
+test('0.63.3 scenes: a preview clip, painted areas and artist sliders are kept, safely',()=>{
+  const media=png(300), pkg=scenePackage(media);
+  const length=((pkg[12]<<24)|(pkg[13]<<16)|(pkg[14]<<8)|pkg[15])>>>0;
+  const m=JSON.parse(new TextDecoder().decode(pkg.slice(16,16+length)));
+  m.files.push({role:'clip',name:'clip.mp4',byteCount:1000,sha256:'b'.repeat(64)});
+  // The package size is the header, the (now longer) settings and every file.
+  const total=json=>16+new TextEncoder().encode(json).length+m.files.reduce((a,f)=>a+f.byteCount,0);
+  const clipJSON=JSON.stringify(m);
+  const withClip=parseSceneManifest(clipJSON,total(clipJSON),'Static');
+  assert.equal(withClip.clip.offset,16+new TextEncoder().encode(clipJSON).length+300);
+  assert.equal(withClip.clip.length,1000);assert.equal(withClip.clip.extension,'mp4');
+  const big=structuredClone(m);big.files[big.files.length-1].byteCount=41*1024*1024;
+  const bigJSON=JSON.stringify(big);
+  assert.throws(()=>parseSceneManifest(bigJSON,16+new TextEncoder().encode(bigJSON).length+300+41*1024*1024,'Static'),/too large/);
+  const two=structuredClone(m);two.files.push({role:'clip',name:'more.mp4',byteCount:10,sha256:'c'.repeat(64)});
+  const twoJSON=JSON.stringify(two);
+  assert.throws(()=>parseSceneManifest(twoJSON,16+new TextEncoder().encode(twoJSON).length+1310,'Static'),/not allowed/);
+  const values=Buffer.from(new Uint8Array(32*18).fill(128)).toString('base64');
+  const scene=sanitizeScene({layers:[
+    {kind:'Sound Visualiser',intensity:0.5,speed:1,mask:{values},artistControl:{label:'  Beat\nbars  ',setting:'Strength'}},
+    {kind:'Snow',mask:{values:'AAAA'},artistControl:{label:'x',setting:'Volume'}}]});
+  assert.deepEqual(scene.layers.map(l=>l.kind),['Sound Visualiser','Snow']);
+  assert.equal(scene.layers[0].mask.values,values,'a 32 × 18 mask is kept');
+  assert.deepEqual(scene.layers[0].artistControl,{label:'Beat bars',setting:'Strength'},'labels become one short line');
+  assert.equal(scene.layers[1].mask,undefined,'a mask of the wrong size is dropped');
+  assert.equal(scene.layers[1].artistControl,undefined,'an unknown slider setting is dropped');
+});
+
 test('a scene goes from upload to review to a catalog entry with its picture and settings',async()=>{
   const h=harness();await h.init();
   try{

@@ -150,13 +150,24 @@ function renderStage() {
     const canvas = el('canvas', { className: 'scene-canvas', ariaHidden: 'true' });
     screen.replaceChildren(el('div', { className: 'scene-stack' }, mediaView, canvas));
     const id = s.id;
-    Promise.all([api(`/api/admin/submissions/${id}/scene`), import('/scene-preview.js?v=1')]).then(([info, mod]) => {
+    Promise.all([api(`/api/admin/submissions/${id}/scene`), import('/scene-preview.js?v=2')]).then(([info, mod]) => {
       if (currentId !== id || !info.scene) return;
       stopScene = mod.startScene(canvas, info.scene, { trail: true, reduced: reduce });
       const effects = info.scene.layers.map((l) => l.kind).join(', ') || 'No effects';
       const c = info.scene.clock;
       const clock = c ? `${c.style} clock, ${c.color || 'default colour'}, ${c.placement}` : 'No clock';
       $('#insp-facts').append(el('dt', { textContent: 'Scene' }), el('dd', { textContent: `${effects}. ${clock}. The app draws these with Metal; this is a close preview.` }));
+      // App 0.63.3+: painted effect areas and the sliders the artist offers.
+      const masked = info.scene.layers.filter((l) => l.mask).map((l) => l.kind);
+      const sliders = info.scene.layers.filter((l) => l.artistControl)
+        .map((l) => `“${l.artistControl.label || l.kind}” (${l.artistControl.setting.toLowerCase()} of ${l.kind})`);
+      if (masked.length) $('#insp-facts').append(el('dt', { textContent: 'Painted areas' }), el('dd', { textContent: `${masked.join(', ')} only show where the artist painted them.` }));
+      if (sliders.length) $('#insp-facts').append(el('dt', { textContent: 'Artist sliders' }), el('dd', { textContent: sliders.join(', ') }));
+      // The preview clip the app recorded when exporting: the Scene as the app draws it.
+      if (info.clip) {
+        const clip = el('video', { src: `/api/admin/submissions/${id}/clip`, muted: true, loop: true, autoplay: !reduce, playsInline: true, controls: true, className: 'scene-clip' });
+        $('#insp-facts').append(el('dt', { textContent: 'Preview clip' }), el('dd', {}, clip));
+      }
     }).catch(() => toast('The scene preview could not be loaded.', true));
   } else {
     screen.replaceChildren(mediaView);

@@ -1,5 +1,5 @@
 // Homepage Living Scenes demo: the same browser preview as the Scenes guide, with controls.
-import { startScene } from './scene-preview.js?v=1';
+import { startScene } from './scene-preview.js?v=2';
 
 const canvas = document.getElementById('scene-live');
 if (canvas) {

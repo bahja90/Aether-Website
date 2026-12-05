@@ -1,8 +1,10 @@
 // Artist recognition (Aether 0.64): how often each artist's published wallpapers are
 // downloaded and kept, an email that tells them, and a Featured Artist on the homepage.
-// Counts come only from installations that turned on Share Anonymous Usage.
+// Downloads come from the anonymous counter (everyone, 0.64.10+) or, if larger, from installations
+// that share usage; keeps only from installations that share usage.
 import {json,body} from './util.js';
 import {sendEmail} from './email.js';
+import {downloadTotals} from './downloads.js';
 
 const WEEK=7*24*3600*1000;
 
@@ -10,10 +12,10 @@ const WEEK=7*24*3600*1000;
 export async function artistStats(env){
   const [subs,downloads,keeps]=await Promise.all([
     env.DB.prepare("SELECT author_name,author_email,author_url,title,wallpaper_id,published_at FROM submissions WHERE status='published' AND wallpaper_id!='' ORDER BY author_name,published_at").all(),
-    env.DB.prepare("SELECT wallpaper_id,COUNT(*) count FROM events WHERE type='download' GROUP BY wallpaper_id").all(),
+    downloadTotals(env),
     env.DB.prepare('SELECT wallpaper_id,COUNT(*) count FROM keeps GROUP BY wallpaper_id').all().catch(()=>({results:[]}))
   ]);
-  const d=new Map(downloads.results.map(r=>[r.wallpaper_id.toLowerCase(),r.count]));
+  const d=new Map([...downloads].map(([id,t])=>[id,t.total]));
   const k=new Map(keeps.results.map(r=>[r.wallpaper_id.toLowerCase(),r.count]));
   const artists=new Map();
   for(const s of subs.results){
@@ -35,7 +37,9 @@ Here is how your work is doing in Aether Engine:
 
 ${lines}
 
-"Kept" means someone had it on their desktop for a full day. These numbers only include people who chose to share anonymous usage, so the real numbers are higher.
+Downloads count everyone who downloaded it in Aether. "Kept" means someone had it on their desktop for a full day; it only includes people who chose to share anonymous usage, so the real number is higher.
+
+See all your numbers, ratings and the status of every submission any time: https://aetherart.app/artist.html
 
 Thank you for sharing your art.
 

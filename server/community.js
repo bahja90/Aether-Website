@@ -3,6 +3,8 @@ import {sales} from './sales.js';
 import {json,hash,limited,body} from './util.js';
 import {publicSubmissions,adminSubmissions} from './submissions.js';
 import {adminArtists,featuredArtist} from './artists.js';
+import {artistPortal} from './artist-portal.js';
+import {countDownload} from './downloads.js';
 export {json};
 // Cached custom domain first; the r2.dev development URL stays as a fallback.
 export const catalogURLs=['https://cdn.aetherart.app/catalog.json','https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev/catalog.json'];
@@ -77,6 +79,7 @@ export async function handle(request,env){
     }
     if(!env.DB)return json({error:'Community service is not configured'},503);
     if(route==='submissions'||route.startsWith('submissions/'))return await publicSubmissions(request,env,route,url);
+    if(route.startsWith('artist/'))return await artistPortal(request,env,route,url);
     if(!await limited(request,env,'public'))return json({error:'Too many requests. Try again shortly.'},429);
     if(route==='ratings'&&request.method==='GET'){
       const [rows,keeps]=await Promise.all([
@@ -102,6 +105,8 @@ export async function handle(request,env){
       await env.DB.batch(['ratings','reports','events','keeps','clients'].map(table=>env.DB.prepare(`DELETE FROM ${table} WHERE ${table==='clients'?'id':'client_id'}=?`).bind(id)));
       return json({deleted:true});
     }
+    // Anonymous: no installation identifier (0.64.10 and later count every finished download).
+    if(request.method==='POST'&&route==='downloads'){const b=await body(request);return await countDownload(request,env,b.wallpaperID,await catalog());}
     if(request.method!=='POST')return json({error:'Not found'},404);
     const b=await body(request),id=await client(request,env);
     if(!await limited(request,env,route,route==='reports'?5:30))return json({error:'Too many requests'},429);

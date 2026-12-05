@@ -7,7 +7,7 @@ import {handle} from '../server/community.js';
 import {validateMetadata,validateEntry,catalogEntry,signatureMatches,LIMITS,parseSceneManifest,sanitizeScene,cleanFocus} from '../server/submissions.js';
 
 const originalFetch=globalThis.fetch;
-function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0005-focus-point.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0005-focus-point.sql','0006-artist-access.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
   return {sql,prepare(query){const st=sql.prepare(query);const api=args=>({async first(){return st.get(...args)||null;},async all(){return {results:st.all(...args)};},async run(){const r=st.run(...args);return {meta:{changes:r.changes}};}});return {bind:(...a)=>api(a),...api([])};}};}
 
 async function bytesOf(body){

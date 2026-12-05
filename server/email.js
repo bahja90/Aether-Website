@@ -26,13 +26,15 @@ We review every wallpaper by hand. You will get another email from us when the r
 
 Submission reference: ${s.id}
 
+Follow its status any time on your artist page: https://aetherart.app/artist.html
+
 The Aether team`}),
   live:s=>({subject:`“${s.title}” is now live in Aether`,text:
 `Hi ${s.author_name},
 
 Good news: the review is done and your wallpaper “${s.title}” is now live in Aether Engine, credited to ${s.author_name}.
 
-People will see it in the Discover section the next time their app refreshes its catalog.
+People will see it in the Discover section the next time their app refreshes its catalog. Your artist page shows how many people download, keep and rate it: https://aetherart.app/artist.html
 
 Thank you for sharing your work.
 

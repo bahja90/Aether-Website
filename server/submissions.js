@@ -92,8 +92,8 @@ export function signatureMatches(extension,bytes){
   }
 }
 
-const fileKey=id=>`submissions/${id}/original`, thumbKey=id=>`submissions/${id}/preview.jpg`, uploadKey=id=>`submissions/${id}/upload`;
-const sceneKey=id=>`submissions/${id}/scene.json`;
+export const fileKey=id=>`submissions/${id}/original`, thumbKey=id=>`submissions/${id}/preview.jpg`, uploadKey=id=>`submissions/${id}/upload`;
+export const sceneKey=id=>`submissions/${id}/scene.json`;
 
 const clamp=(v,lo,hi,d)=>typeof v==='number'&&Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):d;
 const UUID=/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;

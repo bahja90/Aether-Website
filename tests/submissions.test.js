@@ -4,10 +4,10 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {handle} from '../server/community.js';
-import {validateMetadata,validateEntry,catalogEntry,signatureMatches,LIMITS,parseSceneManifest,sanitizeScene} from '../server/submissions.js';
+import {validateMetadata,validateEntry,catalogEntry,signatureMatches,LIMITS,parseSceneManifest,sanitizeScene,cleanFocus} from '../server/submissions.js';
 
 const originalFetch=globalThis.fetch;
-function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
   return {sql,prepare(query){const st=sql.prepare(query);const api=args=>({async first(){return st.get(...args)||null;},async all(){return {results:st.all(...args)};},async run(){const r=st.run(...args);return {meta:{changes:r.changes}};}});return {bind:(...a)=>api(a),...api([])};}};}
 
 async function bytesOf(body){
@@ -43,7 +43,7 @@ function png(size){const b=new Uint8Array(size);b.set([0x89,0x50,0x4E,0x47,0x0D,
 const jpeg=()=>{const b=new Uint8Array(500);b.set([0xFF,0xD8,0xFF,0xE0]);return b;};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const meta=(file,extra={})=>({authorName:'Lina Artist',authorEmail:'lina@example.com',authorURL:'https://lina.example',title:'Quiet Harbour',category:'Landscape',
-  tags:['Sea','Night','sea'],description:'Painted in Krita.',aiTools:'no',rights:true,extension:'png',byteCount:file.length,sha256:sha(file),pixelWidth:3840,pixelHeight:2160,
+  tags:['Sea','Night','sea'],description:'Painted in Krita.',aiTools:'no',rights:true,agreement:'2026-12-11',extension:'png',byteCount:file.length,sha256:sha(file),pixelWidth:3840,pixelHeight:2160,
   palette:{primary:'102030',secondary:'405060',accent:'A0B0C0'},...extra});
 
 async function adminSetup(){
@@ -83,8 +83,8 @@ async function submit(h,file,extra={}){
 test('metadata validation explains each problem',()=>{
   const file=png(4000);
   assert.deepEqual(validateMetadata(meta(file)).tags,['Sea','Night'],'tags are trimmed and de-duplicated');
-  for(const [extra,pattern] of [[{authorEmail:'nope'},/email/],[{pixelWidth:2560,pixelHeight:1440},/3840 × 2160/],[{pixelWidth:3840,pixelHeight:2000},/4K/],[{rights:false},/Confirm/],[{aiTools:undefined},/AI tools/],
-    [{extension:'exe'},/PNG/],[{tags:['a','b','c','d','e','f']},/5 tags/],[{category:'Weapons'},/category/],[{authorURL:'javascript:alert(1)'},/https/],[{byteCount:501*1024*1024},/500 MB/]])
+  for(const [extra,pattern] of [[{authorEmail:'nope'},/email/],[{pixelWidth:2560,pixelHeight:1440},/3840 × 2160/],[{pixelWidth:3840,pixelHeight:2000},/4K/],[{rights:false},/Confirm/],[{agreement:undefined},/Artist Agreement/],[{agreement:'2026-01-01'},/Artist Agreement/],[{aiTools:undefined},/AI tools/],
+    [{extension:'exe'},/PNG/],[{tags:['a','b','c','d','e','f']},/5 tags/],[{category:'Weapons'},/category/],[{authorURL:'javascript:alert(1)'},/https/],[{byteCount:2001*1024*1024},/2 GB/]])
     assert.throws(()=>validateMetadata(meta(file,extra)),pattern);
 });
 
@@ -315,5 +315,75 @@ test('a scene whose picture is not really an image is refused at upload',async()
     const s=await submit(h,scenePackage(fake),{extension:'aetherscene',sceneKind:'Static'});
     const r=await s.complete();assert.equal(r.status,400);assert.match((await r.json()).error,/not valid/);
     assert.equal(h.env.SUBMISSIONS.objects.size,0,'nothing is kept');
+  }finally{globalThis.fetch=originalFetch;}
+});
+
+// ---------- Focus point (0.64.3) ----------
+test('focus point: only two numbers from 0 to 1, rounded, or nothing',()=>{
+  const file=png(4000);
+  assert.equal(validateMetadata(meta(file)).focus_x,null,'not marked');
+  const marked=validateMetadata(meta(file,{focusPoint:{x:0.42345,y:0.31}}));
+  assert.equal(marked.focus_x,0.423);assert.equal(marked.focus_y,0.31);
+  assert.deepEqual(cleanFocus(null),null);assert.deepEqual(cleanFocus({x:0,y:1}),{x:0,y:1});
+  for(const bad of [{x:1.2,y:0.5},{x:-0.1,y:0.5},{x:'0.5',y:0.5},{x:0.5},{x:NaN,y:0.5},{x:Infinity,y:0},'centre',[0.5,0.5]])
+    assert.throws(()=>validateMetadata(meta(file,{focusPoint:bad})),/subject position/);
+});
+
+test('focus point: catalog entry carries it only when marked, and the check refuses bad shapes',()=>{
+  const row={title:'Fox',category:'Animal',kind:'Static',extension:'png',palette:'{"primary":"000000","secondary":"000000","accent":"000000"}',
+    pixel_width:3840,pixel_height:2160,sha256:'b'.repeat(64),byte_count:100,tags:'[]',author_name:'A'};
+  assert.equal('focusPoint' in catalogEntry(row,'ABCDEF12-0000-0000-0000-000000000000','V'),false);
+  const e=catalogEntry({...row,focus_x:0.7,focus_y:0.2},'ABCDEF12-0000-0000-0000-000000000000','V');
+  assert.deepEqual(e.focusPoint,{x:0.7,y:0.2});assert.ok(validateEntry(e));
+  for(const bad of [{x:0.7},{x:2,y:0.2},{x:'0.7',y:0.2},null,{x:0.1,y:0.2,z:1}])
+    assert.equal(validateEntry({...e,focusPoint:bad}),false,JSON.stringify(bad));
+});
+
+test('focus point: artist marks it, reviewer moves it, the published entry has the reviewer’s point',async()=>{
+  const h=harness();await h.init();
+  try{
+    const s=await submit(h,png(4096),{focusPoint:{x:0.2,y:0.8}});await s.complete();
+    let list=await (await h.adminCall('admin/submissions')).json();
+    assert.deepEqual(list.submissions[0].focusPoint,{x:0.2,y:0.8});
+    assert.equal((await h.adminCall(`admin/submissions/${s.id}`,'PATCH',{focusPoint:{x:5,y:0}})).status,400,'bad values refused');
+    assert.equal((await h.adminCall(`admin/submissions/${s.id}`,'PATCH',{title:'Renamed'})).status,200);
+    list=await (await h.adminCall('admin/submissions')).json();
+    assert.deepEqual(list.submissions[0].focusPoint,{x:0.2,y:0.8},'leaving the key out keeps the point');
+    assert.equal((await h.adminCall(`admin/submissions/${s.id}`,'PATCH',{focusPoint:{x:0.65,y:0.4}})).status,200);
+    await h.adminCall('admin/settings/publishing','PUT',{value:'on'});
+    await h.adminCall(`admin/submissions/${s.id}/approve`,'POST',{});
+    const catalog=JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());
+    assert.deepEqual(catalog.wallpapers[1].focusPoint,{x:0.65,y:0.4});
+    assert.equal('focusPoint' in catalog.wallpapers[0],false,'other entries untouched');
+
+    // A reviewer can also clear it: the next submission is published without the key.
+    const t=await submit(h,png(5000),{title:'Clear Sky',focusPoint:{x:0.1,y:0.1}});await t.complete();
+    assert.equal((await h.adminCall(`admin/submissions/${t.id}`,'PATCH',{focusPoint:null})).status,200);
+    await h.adminCall(`admin/submissions/${t.id}/approve`,'POST',{});
+    const after=JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());
+    assert.equal('focusPoint' in after.wallpapers[2],false);
+  }finally{globalThis.fetch=originalFetch;}
+});
+
+test('focus point: the owner marks and clears an existing catalog wallpaper from the Library',async()=>{
+  const h=harness();await h.init();
+  try{
+    const read=async()=>JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());
+    const id=existing.id.toLowerCase();
+    let r=await h.adminCall(`admin/catalog/${id}/focus`,'PUT',{focusPoint:{x:0.3,y:0.6}});
+    assert.equal(r.status,200);assert.deepEqual(await r.json(),{focusPoint:{x:0.3,y:0.6},changed:true});
+    let c=await read();assert.deepEqual(c.wallpapers[0].focusPoint,{x:0.3,y:0.6});assert.equal(c.wallpapers[0].title,'Violet Current');
+    const backups=[...h.env.CATALOG.objects.keys()].filter(k=>k.startsWith('catalog-backups/'));
+    assert.equal(backups.length,1,'previous catalog backed up');
+    assert.equal(JSON.parse(new TextDecoder().decode(h.env.CATALOG.objects.get(backups[0]).bytes)).wallpapers[0].focusPoint,undefined);
+    r=await h.adminCall(`admin/catalog/${id}/focus`,'PUT',{focusPoint:{x:0.3,y:0.6}});
+    assert.equal((await r.json()).changed,false,'saving the same point writes nothing');
+    assert.equal((await h.adminCall(`admin/catalog/${id}/focus`,'PUT',{focusPoint:{x:'a',y:0}})).status,400);
+    assert.equal((await h.adminCall('admin/catalog/00000000-0000-0000-0000-000000000000/focus','PUT',{focusPoint:null})).status,404);
+    r=await h.adminCall(`admin/catalog/${id}/focus`,'PUT',{focusPoint:null});
+    assert.equal((await r.json()).focusPoint,null);
+    c=await read();assert.equal('focusPoint' in c.wallpapers[0],false,'cleared');
+    assert.equal((await h.call(`admin/catalog/${id}/focus`,'PUT',{focusPoint:null})).status,403,'admins only');
+    assert.equal((await h.call(`admin/catalog/${id}/focus`,'PUT',{focusPoint:null},{'Cf-Access-Jwt-Assertion':'x',Origin:'https://evil.example'})).status,403);
   }finally{globalThis.fetch=originalFetch;}
 });

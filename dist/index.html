@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0E0C24">
 <link rel="icon" href="assets/aether-monogram.png">
 <link rel="preload" href="fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="site.css?v=3">
+<link rel="stylesheet" href="site.css?v=4">
 </head>
 <body class="home">
 <a class="skip" href="#main">Skip to content</a>
@@ -146,6 +146,15 @@
     </ul>
   </section>
 
+  <section class="featured-artist" id="featured-artist" aria-labelledby="featured-title" hidden>
+    <div>
+      <h2 id="featured-title">Featured artist: <span data-artist-name></span></h2>
+      <p>Every wallpaper in Aether is reviewed by hand and credited to the person who made it. This month we’re showing the work of <span data-artist-name></span>.</p>
+      <ul class="featured-work" data-artist-work></ul>
+      <a class="button ghost" data-artist-link hidden target="_blank" rel="noopener">Visit their website</a>
+    </div>
+  </section>
+
   <section class="artists" aria-labelledby="artists-title">
     <div>
       <h2 id="artists-title">Made something beautiful?</h2>
@@ -168,12 +177,13 @@
   <a class="mark" href="/"><img src="assets/aether-monogram.png" alt="" width="22" height="22"><span>Aether Engine</span></a>
   <nav aria-label="Footer">
     <a href="support.html">Support</a><a href="changelog.html">Release notes</a><a href="privacy.html">Privacy</a><a href="submit.html">Submit art</a><a href="scenes.html">Make a Scene</a>
-    <a href="content-terms.html">Content terms</a><a href="copyright.html">Copyright and reports</a><a href="brand.html">Our identity</a>
+    <a href="artist-agreement.html">Artist Agreement</a><a href="content-terms.html">Content terms</a><a href="copyright.html">Copyright and reports</a><a href="brand.html">Our identity</a>
   </nav>
   <p>© 2026 Mohamed Babiker. Mac, MacBook Air, MacBook Pro, iMac, Studio Display and Pro Display XDR are trademarks of Apple Inc. Device drawings are illustrations.</p>
 </footer>
 <div class="glow" aria-hidden="true"></div>
 <script src="home.js?v=2" defer></script>
 <script type="module" src="home-scenes.js?v=1"></script>
+<script type="module" src="featured-artist.js?v=1"></script>
 </body>
 </html>

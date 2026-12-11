@@ -1,0 +1,28 @@
+/* Focus point picker (submit page and Observatory). */
+.focus-picker { display: grid; gap: 14px; }
+.focus-frame { position: relative; justify-self: start; max-width: 100%; border-radius: 14px; overflow: hidden; cursor: crosshair; touch-action: none; user-select: none; background: #000; line-height: 0; }
+.focus-frame.dragging { cursor: grabbing; }
+.focus-picture { display: block; max-width: 100%; max-height: 340px; width: auto; height: auto; pointer-events: none; }
+.focus-dot {
+  position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; padding: 0; border-radius: 50%;
+  border: 3px solid #fff; background: #ffffff33; box-shadow: 0 0 0 2px #0008, 0 6px 18px #0009; cursor: grab;
+  transition: transform .15s;
+}
+.focus-dot::after { content: ""; position: absolute; inset: 8px; border-radius: 50%; background: #fff; }
+.focus-dot.unset { border-style: dashed; background: #0003; }
+.focus-dot.unset::after { opacity: .5; }
+.focus-dot:focus-visible { outline: none; transform: scale(1.15); box-shadow: 0 0 0 2px #0008, 0 0 0 6px #E26BFF99; }
+.focus-dot[disabled] { cursor: default; }
+.focus-frame:has(.focus-dot[disabled]) { cursor: default; }
+.focus-crops { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+.focus-crop-figure { margin: 0; display: grid; gap: 6px; }
+.focus-crop-figure figcaption { font-size: 12px; color: #A4A6CB; line-height: 1.3; }
+.focus-crop { overflow: hidden; border-radius: 8px; background: #000; box-shadow: inset 0 0 0 1px #ffffff1f; line-height: 0; }
+.focus-crop.wide { width: 252px; aspect-ratio: 21 / 9; }
+.focus-crop.tall { width: 61px; aspect-ratio: 9 / 16; }
+.focus-crop img { width: 100%; height: 100%; object-fit: cover; }
+.focus-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.focus-readout { margin: 0; font-size: 13px; color: #A4A6CB; line-height: 1.4; }
+.focus-reset { font: inherit; font-size: 13px; color: #fff; background: #ffffff12; border: 0; border-radius: 10px; padding: 6px 11px; cursor: pointer; box-shadow: inset 0 0 0 1px #ffffff2a; }
+.focus-reset:hover { background: #ffffff1f; }
+@media (prefers-reduced-motion: reduce) { .focus-dot { transition: none; } }

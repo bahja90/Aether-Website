@@ -17,6 +17,8 @@ const RIBBON = ['#7CC4FF', '#9AA6FF', '#8E5BFF', '#E26BFF', '#FF9E7A'];
 
 let overview = null, subs = null, queueStatus = 'pending', currentId = null, refusing = null;
 let libKind = '';
+let focusDraft = null; // the reviewer's subject position for the selected submission (null = centre)
+const focusModule = () => import('/focus-picker.js?v=1');
 
 async function api(path, method = 'GET', payload) {
   const r = await fetch(path, { method, cache: 'no-store', headers: payload ? { 'Content-Type': 'application/json' } : {}, body: payload ? JSON.stringify(payload) : undefined });
@@ -28,7 +30,7 @@ const toast = (text, bad = false) => { const t = el('div', { className: `toast${
 const showError = (text) => { $('#error').hidden = !text; $('#error').textContent = text || ''; };
 
 // ---------- routing ----------
-const VIEWS = ['today', 'review', 'library', 'audience', 'reports'];
+const VIEWS = ['today', 'review', 'library', 'audience', 'artists', 'reports'];
 function route() {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today';
   for (const v of $$('.view')) v.hidden = v.dataset.view !== view;
@@ -172,6 +174,19 @@ function renderStage() {
   } else {
     screen.replaceChildren(mediaView);
   }
+  // Subject (0.64.3): where the artist marked the subject; the reviewer can move it before approving.
+  focusDraft = s.focusPoint || null;
+  $('#insp-subject').hidden = s.status === 'refused';
+  $('#insp-subject-hint').textContent = s.status === 'pending'
+    ? 'Ultrawide and portrait displays crop around this point. Move it if it misses the subject; Save or Approve keeps your change.'
+    : 'Ultrawide and portrait displays crop around this point.';
+  if (s.status !== 'refused') {
+    const id = s.id;
+    focusModule().then(({ focusPicker }) => {
+      if (currentId !== id) return;
+      focusPicker($('#insp-focus'), { src: thumb, point: focusDraft, disabled: s.status !== 'pending', onChange: (p) => { focusDraft = p; } });
+    }).catch(() => toast('The subject marker could not be loaded.', true));
+  } else $('#insp-focus').replaceChildren();
   $('#insp-status').textContent = { pending: 'Waiting for review', approved: 'Approved, waiting to publish', published: 'Live in the app', refused: 'Refused' }[s.status];
   $('#insp-status').className = `pill ${s.status}`;
   $('#insp-title').textContent = s.title;
@@ -182,7 +197,7 @@ function renderStage() {
   for (const input of [f.title, f.authorName, f.tags, f.category]) input.disabled = !editable;
   const facts = [['File', `${s.extension === 'aetherscene' ? 'Scene with a ' + (s.kind === 'Animated' ? 'video' : 'still') : s.kind === 'Animated' ? 'Video' : 'Still'}, ${s.extension.toUpperCase()}, ${s.pixelWidth} × ${s.pixelHeight} (${quality(s)}), ${(s.byteCount / 1048576).toFixed(1)} MB`],
     ['Email', s.authorEmail], ['Website', s.authorURL || 'None'], ['AI tools', s.aiTools === 'yes' ? 'Yes' : 'No'],
-    ['Rights', `Confirmed ${s.rightsConfirmedAt} UTC`], ['Sent', `${s.submittedAt} UTC`],
+    ['Rights', s.agreementVersion ? `Accepted the Artist Agreement (version ${s.agreementVersion}) on ${s.rightsConfirmedAt} UTC` : `Confirmed the older contribution terms on ${s.rightsConfirmedAt} UTC`], ['Sent', `${s.submittedAt} UTC`],
     ['Emails', `Received: ${s.receivedEmail || '—'}${s.decisionEmail ? `, decision: ${s.decisionEmail}` : ''}`]];
   if (s.publishedAt) facts.push(['Live since', `${s.publishedAt} UTC`]);
   $('#insp-facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, k === 'Website' && s.authorURL ? el('a', { href: s.authorURL, target: '_blank', rel: 'noopener noreferrer', textContent: v }) : v)]));
@@ -190,7 +205,7 @@ function renderStage() {
   $('#decision').hidden = !editable;
   $('#approve').firstChild.textContent = subs.publishing === 'on' ? 'Approve and publish ' : 'Approve ';
 }
-function edits() { const f = $('#inspector').elements; return { title: f.title.value, authorName: f.authorName.value, category: f.category.value, tags: f.tags.value.split(',').map((t) => t.trim()).filter(Boolean) }; }
+function edits() { const f = $('#inspector').elements; return { title: f.title.value, authorName: f.authorName.value, category: f.category.value, tags: f.tags.value.split(',').map((t) => t.trim()).filter(Boolean), focusPoint: focusDraft }; }
 async function busy(work) {
   const buttons = $$('#decision button'); buttons.forEach((b) => (b.disabled = true));
   try { await work(); showError(''); } catch (e) { toast(e.message, true); } finally { buttons.forEach((b) => (b.disabled = false)); }
@@ -261,6 +276,7 @@ function renderLibrary() {
   if (!overview) return;
   const ratings = new Map(overview.ratings.map((x) => [x.wallpaper_id.toLowerCase(), x]));
   const downloads = new Map(overview.downloads.map((x) => [x.wallpaper_id.toLowerCase(), Number(x.count)]));
+  const keeps = new Map((overview.keeps || []).map((x) => [x.wallpaper_id.toLowerCase(), Number(x.count)]));
   const all = overview.wallpapers, author = (w) => w.author || 'Aether';
   const select = $('#category'), previous = select.value;
   while (select.options.length > 1) select.remove(1);
@@ -268,19 +284,46 @@ function renderLibrary() {
   select.value = previous;
   const q = $('#search').value.toLowerCase(), sort = $('#sort').value;
   const list = all.filter((w) => (!select.value || w.category === select.value) && (!libKind || w.kind === libKind) && `${w.title} ${(w.tags || []).join(' ')} ${author(w)}`.toLowerCase().includes(q))
-    .map((w) => ({ w, r: ratings.get(w.id.toLowerCase()), d: downloads.get(w.id.toLowerCase()) || 0 }))
-    .sort((a, b) => sort === 'title' ? a.w.title.localeCompare(b.w.title) : sort === 'rating' ? (b.r?.average || 0) - (a.r?.average || 0) : b.d - a.d);
+    .map((w) => ({ w, r: ratings.get(w.id.toLowerCase()), d: downloads.get(w.id.toLowerCase()) || 0, k: keeps.get(w.id.toLowerCase()) || 0 }))
+    .sort((a, b) => sort === 'title' ? a.w.title.localeCompare(b.w.title) : sort === 'rating' ? (b.r?.average || 0) - (a.r?.average || 0) : sort === 'keeps' ? b.k - a.k : b.d - a.d);
   $('#library-summary').textContent = `${list.length} of ${all.length} wallpapers · updated ${new Date(overview.asOf).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-  $('#tiles').replaceChildren(...list.map(({ w, r, d }) => {
+  $('#tiles').replaceChildren(...list.map(({ w, r, d, k }) => {
     const p = w.palette || {}, g = `linear-gradient(135deg, #${p.primary || '1D1947'}, #${p.secondary || '151236'} 60%, #${p.accent || '8E5BFF'})`;
     const img = el('img', { src: `/api/admin/catalog-thumbnail/${w.id}`, alt: '', loading: 'lazy' });
     img.onerror = () => img.remove(); // palette gradient stays as the tile
-    return el('li', { className: 'tile', style: { '--g': g } }, img, el('span', { className: 'kind', textContent: w.kind === 'Animated' ? 'Animated' : 'Still' }),
+    if (w.focusPoint) img.style.objectPosition = `${w.focusPoint.x * 100}% ${w.focusPoint.y * 100}%`;
+    const subject = el('button', { type: 'button', className: `set-subject${w.focusPoint ? ' marked' : ''}`, textContent: w.focusPoint ? 'Subject marked' : 'Mark subject',
+      ariaLabel: `${w.focusPoint ? 'Change' : 'Mark'} the subject of ${w.title}`, onclick: () => openFocus(w) });
+    return el('li', { className: 'tile', style: { '--g': g } }, img, subject, el('span', { className: 'kind', textContent: w.kind === 'Animated' ? 'Animated' : 'Still' }),
       el('div', { className: 'info' }, el('strong', { textContent: w.title }),
-        el('small', {}, el('span', { textContent: author(w) }), el('span', { textContent: r ? `★ ${Number(r.average).toFixed(1)} (${r.count})` : 'Not rated' }), el('span', { textContent: `↓ ${d}` }))));
+        el('small', {}, el('span', { textContent: author(w) }), el('span', { textContent: r ? `★ ${Number(r.average).toFixed(1)} (${r.count})` : 'Not rated' }), el('span', { textContent: `↓ ${d}` }), el('span', { textContent: `Kept ${k}`, title: 'Kept on a desktop for a day' }))));
   }));
   $('#download-note').textContent = overview.definitions?.downloads || '';
 }
+// Subject of a wallpaper already in the catalog (0.64.3): saved straight into catalog.json.
+let focusEditing = null, focusEditDraft = null;
+async function openFocus(w) {
+  focusEditing = w; focusEditDraft = w.focusPoint || null;
+  $('#focus-title').textContent = w.title; $('#focus-error').textContent = '';
+  try {
+    const { focusPicker } = await focusModule();
+    focusPicker($('#focus-edit'), { src: `/api/admin/catalog-thumbnail/${w.id}`, point: focusEditDraft, onChange: (p) => { focusEditDraft = p; } });
+  } catch { toast('The subject marker could not be loaded.', true); return; }
+  $('#focus-dialog').showModal(); $('#focus-edit .focus-dot')?.focus();
+}
+$('#focus-cancel').onclick = () => $('#focus-dialog').close();
+$('#focus-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const w = focusEditing, save = $('#focus-save'); if (!w) return;
+  save.disabled = true;
+  try {
+    const r = await api(`/api/admin/catalog/${encodeURIComponent(w.id)}/focus`, 'PUT', { focusPoint: focusEditDraft });
+    // The overview's catalog can be cached for a minute, so update the local copy now.
+    if (r.focusPoint) w.focusPoint = r.focusPoint; else delete w.focusPoint;
+    $('#focus-dialog').close(); renderLibrary();
+    toast(!r.changed ? 'Nothing changed.' : r.focusPoint ? `Subject of “${w.title}” saved in the catalog.` : `“${w.title}” uses the centre again.`);
+  } catch (err) { $('#focus-error').textContent = err.message; } finally { save.disabled = false; }
+});
 for (const s of ['#search', '#category', '#sort']) $(s).addEventListener('input', renderLibrary);
 for (const b of $$('.chips button')) b.onclick = () => { libKind = b.dataset.kind; for (const o of $$('.chips button')) o.setAttribute('aria-pressed', String(o === b)); renderLibrary(); };
 
@@ -295,6 +338,42 @@ function renderAudience() {
   $('#purchases').textContent = p.status === 'connected' ? `${p.units} sold (${p.date})` : 'Not connected';
   $('#sales-note').textContent = (p.message || '') + (p.proceeds ? ' ' + Object.entries(p.proceeds).map(([c, v]) => `${c} ${Number(v).toFixed(2)}`).join(', ') : '');
 }
+
+// ---------- Artists ----------
+let artists = null;
+async function loadArtists() {
+  try { artists = await api('/api/admin/artists'); } catch (e) { artists = null; $('#artists-note').textContent = e.message; }
+  renderArtists();
+}
+function renderArtists() {
+  if (!artists) return;
+  const select = $('#featured-artist');
+  while (select.options.length > 1) select.remove(1);
+  for (const a of artists.artists) select.add(new Option(a.name, a.name));
+  select.value = artists.featured || '';
+  const last = artists.lastEmailed ? new Date(artists.lastEmailed) : null;
+  const button = $('#email-artists');
+  button.disabled = !artists.emailConfigured || !artists.artists.length || (last && Date.now() - last < 7 * 864e5);
+  $('#artists-note').textContent = !artists.emailConfigured ? 'Email is not set up, so artists can’t be emailed yet.'
+    : last ? `Last emailed ${last.toLocaleDateString()}. You can email them again a week later.` : 'Each artist gets one email with the numbers for their wallpapers.';
+  $('#artist-list').replaceChildren(...(artists.artists.length ? artists.artists.map((a) => el('li', {},
+    el('div', { className: 'who' }, el('strong', { textContent: a.name }), el('small', { textContent: a.email })),
+    el('p', { className: 'totals', textContent: `${a.wallpapers.length} ${a.wallpapers.length === 1 ? 'wallpaper' : 'wallpapers'} · ↓ ${a.downloads} · Kept ${a.keeps}` }),
+    el('ul', {}, ...a.wallpapers.map((w) => el('li', { textContent: `${w.title}: ↓ ${w.downloads} · Kept ${w.keeps}` })))))
+    : [el('li', { className: 'empty-list', textContent: 'No published artists yet. Artists appear here once their work is live.' })]));
+}
+$('#featured-artist').onchange = async (event) => {
+  const name = event.target.value;
+  try { await api('/api/admin/settings/featured-artist', 'PUT', { name }); artists.featured = name; toast(name ? `${name} is featured on the homepage` : 'No featured artist'); }
+  catch (e) { toast(e.message, true); event.target.value = artists.featured || ''; }
+};
+$('#email-artists').onclick = async () => {
+  if (!confirm('Email every published artist their numbers now?')) return;
+  $('#email-artists').disabled = true;
+  try { const r = await api('/api/admin/artists/email', 'POST', {}); toast(`Emailed ${r.sent} ${r.sent === 1 ? 'artist' : 'artists'}${r.failed ? `, ${r.failed} failed` : ''}`); }
+  catch (e) { toast(e.message, true); }
+  await loadArtists();
+};
 
 // ---------- Reports ----------
 function renderReports() {
@@ -325,7 +404,7 @@ async function loadSubs() {
 }
 async function refresh() {
   $('#refresh').disabled = true;
-  await Promise.all([loadOverview(), loadSubs()]);
+  await Promise.all([loadOverview(), loadSubs(), loadArtists()]);
   renderStatus(); renderToday(); renderLibrary(); renderAudience(); renderReports(); drawCharts();
   $('#refresh').disabled = false;
 }

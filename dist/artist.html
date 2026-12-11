@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="See your wallpapers in Aether: what is in review, what is published, and how many people download, keep and rate each one."><title>Your art — Aether Art</title><link rel="stylesheet" href="site.css?v=2"><link rel="icon" href="assets/aether-monogram.png"><meta name="theme-color" content="#0E0C24"><meta name="robots" content="noindex"><link rel="stylesheet" href="artist.css?v=2"></head><body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="mark" href="/" aria-label="Aether Engine home"><img src="assets/aether-monogram.png" alt="" width="28" height="28"><span>Aether Engine</span></a>
+  <nav aria-label="Main">
+    <a href="/#every-mac">Every Mac</a>
+    <a href="/#displays">Multiple displays</a>
+    <a href="/#scenes">Living Scenes</a>
+    <a href="/#engine">The engine</a>
+    <a href="submit.html">For artists</a>
+    <a href="support.html">Support</a>
+  </nav>
+  <a class="button small" href="/#get">Get Aether</a>
+</header>
+<main class="page artist-page" id="main">
+<section id="signin" hidden>
+  <h1>Your art in Aether.</h1>
+  <p>See every wallpaper you sent us: what is in review, what is published, and how many people download, keep and rate each one. Enter the email address you submitted with and we'll send you a sign-in link. No password needed.</p>
+  <form id="signin-form" novalidate>
+    <label for="signin-email">Your email address</label>
+    <div class="signin-row"><input id="signin-email" name="email" type="email" required maxlength="254" autocomplete="email" inputmode="email"><button class="button" id="signin-send" type="submit">Send Sign-In Link</button></div>
+    <p class="status" id="signin-status" role="status" aria-live="polite"></p>
+  </form>
+  <p class="aside">Haven't sent anything yet? <a href="submit.html">Share your art</a>.</p>
+</section>
+<section id="loading" class="loading" aria-live="polite">Loading your art…</section>
+<section id="board" hidden>
+  <div class="board-head">
+    <div><h1 id="board-title">Your art</h1><p class="muted" id="board-email"></p></div>
+    <div class="board-actions"><a class="button small" href="submit.html">Submit More Art</a><button class="button small ghost" id="signout" type="button">Sign Out</button></div>
+  </div>
+  <dl class="totals" id="totals"></dl>
+  <p class="note">Downloads count everyone who downloaded your wallpaper in Aether Engine 0.64.10 or later (earlier versions only counted people who share anonymous usage). <strong>Kept</strong> means someone had it on their desktop for a full day; it only counts people who share anonymous usage, so the real number is higher. Ratings include everyone who rated.</p>
+  <h2>Your submissions</h2>
+  <ol class="items" id="items"></ol>
+  <p class="empty" id="empty" hidden>Nothing here yet. <a href="submit.html">Send your first wallpaper</a>.</p>
+</section>
+</main><footer class="foot">
+  <a class="mark" href="/"><img src="assets/aether-monogram.png" alt="" width="22" height="22"><span>Aether Engine</span></a>
+  <nav aria-label="Footer">
+    <a href="support.html">Support</a><a href="changelog.html">Release notes</a><a href="privacy.html">Privacy</a><a href="submit.html">Submit art</a><a href="scenes.html">Make a Scene</a>
+    <a href="artist-agreement.html">Artist Agreement</a><a href="content-terms.html">Content terms</a><a href="copyright.html">Copyright and reports</a><a href="brand.html">Our identity</a>
+  </nav>
+  <p>© 2026 Mohamed Babiker. Mac, MacBook Air, MacBook Pro, iMac, Studio Display and Pro Display XDR are trademarks of Apple Inc.</p>
+</footer><script src="artist.js?v=2" type="module"></script>
+</body></html>

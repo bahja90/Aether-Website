@@ -1,6 +1,7 @@
 // Artist submission form. Everything heavy happens in the browser (fingerprint, size, preview, colours),
 // so the server only stores files and never decodes them.
 import {hashFile} from './sha256.js?v=3';
+import {focusPicker} from './focus-picker.js?v=1';
 const $=s=>document.querySelector(s);
 const form=$('#submit-form'), message=$('#message'), progress=$('#progress'), send=$('#send');
 const formats={png:'Static',jpg:'Static',jpeg:'Static',heic:'Static',webp:'Static',mp4:'Animated',mov:'Animated',m4v:'Animated'};
@@ -27,7 +28,7 @@ async function readScene(file){
   const effects=(manifest.layers||[]).map(l=>l.kind).filter(Boolean);
   return {kind,media:file.slice(media.start,media.end,mediaTypes[media.ext]),effects,clock:manifest.clock||null};
 }
-let prepared=null;
+let prepared=null, picker=null, previewURL=null;
 
 function say(text,error=false){message.textContent=text;message.className=error?'error':'';}
 const hex=n=>Math.round(n).toString(16).padStart(2,'0').toUpperCase();
@@ -61,12 +62,13 @@ function thumbnail(source,w,h){
 }
 
 async function prepare(file){
-  prepared=null;$('#preview').hidden=true;
+  prepared=null;picker=null;$('#preview').hidden=true;
+  if(previewURL){URL.revokeObjectURL(previewURL);previewURL=null;}
   if(!file)return;
   const extension=file.name.split('.').pop().toLowerCase();
   const scene=extension==='aetherscene'?await readScene(file):null, kind=scene?scene.kind:formats[extension];
   if(!kind)throw new Error('Use a PNG, JPEG, HEIC or WebP image, an MP4, MOV or M4V video, or an Aether scene.');
-  if(file.size>500*1024*1024)throw new Error(`This file is ${(file.size/1048576).toFixed(0)} MB. The limit is 500 MB — try a shorter loop or a higher-compression export (HEVC for video).`);
+  if(file.size>2000*1024*1024)throw new Error(`This file is ${(file.size/1048576).toFixed(0)} MB. The limit is 2 GB. Try a shorter loop or a smaller export (HEVC for video).`);
   say('Checking your file…');
   const url=URL.createObjectURL(scene?scene.media:file);
   try{
@@ -77,7 +79,9 @@ async function prepare(file){
     const colours=palette(source,w,h);
     const sha256=await hashFile(file,p=>say(`Checking your file… ${Math.round(p*100)}%`));
     prepared={file,extension,kind,pixelWidth:w,pixelHeight:h,palette:colours,thumb,sha256,scene};
-    $('#preview-image').src=URL.createObjectURL(thumb);
+    // The subject marker sits on the preview picture (for a video, a frame from its first seconds).
+    previewURL=URL.createObjectURL(thumb);
+    picker=focusPicker($('#focus-picker'),{src:previewURL});
     const what=scene?`Scene with a ${kind==='Static'?'still image':'video'}`:(kind==='Static'?'Still image':'Animated video');
     const extras=scene?[scene.effects.length?`effects: ${scene.effects.join(', ')}`:'',scene.clock?'its own clock':''].filter(Boolean):[];
     $('#file-info').textContent=`${what} · ${w} × ${h} · ${(file.size/1048576).toFixed(1)} MB${extras.length?' · '+extras.join(' · '):''}`;
@@ -116,9 +120,9 @@ form.addEventListener('submit',async e=>{
   try{
     say('Sending your details…');
     const {id,token,partSize,parts}=await call('/api/submissions',{authorName:f.authorName.value,authorEmail:f.authorEmail.value,authorURL:f.authorURL.value,
-      title:f.title.value,category:f.category.value,tags,description:f.description.value,aiTools:f.aiTools.value,rights:f.rights.checked,
+      title:f.title.value,category:f.category.value,tags,description:f.description.value,aiTools:f.aiTools.value,rights:f.rights.checked,agreement:f.rights.dataset.agreement,
       extension:prepared.extension,sceneKind:prepared.scene?prepared.kind:undefined,byteCount:prepared.file.size,sha256:prepared.sha256,
-      pixelWidth:prepared.pixelWidth,pixelHeight:prepared.pixelHeight,palette:prepared.palette});
+      pixelWidth:prepared.pixelWidth,pixelHeight:prepared.pixelHeight,palette:prepared.palette,focusPoint:picker?.get()||undefined});
     say('Uploading your wallpaper…');
     for(let n=1;n<=parts;n++){
       const piece=prepared.file.slice((n-1)*partSize,n*partSize);

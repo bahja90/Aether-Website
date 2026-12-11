@@ -3,7 +3,12 @@
 import {json,hash,limited,body} from './util.js';
 import {sendEmail,templates} from './email.js';
 
-export const CATEGORIES=['Abstract','Animal','Anime','Cartoon','CGI','Cyberpunk','Fantasy','Game','Girls','Guys','Landscape','Medieval','Memes','MMD','Music','Nature','Pixel art','Relaxing','Retro','Sci-Fi','Sports','Technology','Television','Vehicle'];
+// The categories artists choose from are the app's sidebar categories, in the app's order: Aether's
+// WallpaperCategory.browsingCategories with their browsingTitle (Sources/Aether/Models/Wallpaper.swift),
+// without Unspecified. `value` is the catalog category the app files the wallpaper under; `title` is what the app shows.
+export const CATEGORY_GROUPS=[{value:'Abstract',title:'Art & Design'},{value:'Animal',title:'Animals'},{value:'Anime',title:'Anime & Animation'},{value:'Girls',title:'Characters'},{value:'Fantasy',title:'Fantasy'},{value:'Game',title:'Gaming'},{value:'Memes',title:'Humor'},{value:'Television',title:'Movies & TV'},{value:'Music',title:'Music'},{value:'Nature',title:'Nature'},{value:'Sci-Fi',title:'Sci-Fi & Technology'},{value:'Sports',title:'Sports'},{value:'Vehicle',title:'Vehicles'}];
+export const CATEGORIES=CATEGORY_GROUPS.map(g=>g.value);
+export const categoryTitle=value=>CATEGORY_GROUPS.find(g=>g.value===value)?.title||value;
 export const FORMATS={
   png:{kind:'Static',type:'image/png'},jpg:{kind:'Static',type:'image/jpeg'},jpeg:{kind:'Static',type:'image/jpeg'},
   heic:{kind:'Static',type:'image/heic'},webp:{kind:'Static',type:'image/webp'},
@@ -466,7 +471,7 @@ export async function adminSubmissions(request,env,route,url){
     if(route==='admin/submissions'&&request.method==='GET'){
       const rows=await env.DB.prepare("SELECT * FROM submissions WHERE status!='uploading' ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, submitted_at DESC LIMIT 300").all();
       return json({publishing:await publishingOn(env)?'on':'off',emailConfigured:Boolean(env.RESEND_API_KEY),
-        storageConnected:Boolean(env.SUBMISSIONS&&env.CATALOG),categories:CATEGORIES,submissions:rows.results.map(publicRow)});
+        storageConnected:Boolean(env.SUBMISSIONS&&env.CATALOG),categories:CATEGORY_GROUPS,submissions:rows.results.map(publicRow)});
     }
     const m=route.match(/^admin\/submissions\/([0-9a-f-]{36})(?:\/(file|thumbnail|scene|clip|approve|refuse))?$/);
     if(!m)return json({error:'Not found'},404);

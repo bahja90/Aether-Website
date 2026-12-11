@@ -7,7 +7,7 @@ import {handle} from '../server/community.js';
 import {validateMetadata,validateEntry,catalogEntry,signatureMatches,LIMITS,parseSceneManifest,sanitizeScene,cleanFocus} from '../server/submissions.js';
 
 const originalFetch=globalThis.fetch;
-function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0005-focus-point.sql','0006-artist-access.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
   return {sql,prepare(query){const st=sql.prepare(query);const api=args=>({async first(){return st.get(...args)||null;},async all(){return {results:st.all(...args)};},async run(){const r=st.run(...args);return {meta:{changes:r.changes}};}});return {bind:(...a)=>api(a),...api([])};}};}
 
 async function bytesOf(body){
@@ -43,7 +43,7 @@ function png(size){const b=new Uint8Array(size);b.set([0x89,0x50,0x4E,0x47,0x0D,
 const jpeg=()=>{const b=new Uint8Array(500);b.set([0xFF,0xD8,0xFF,0xE0]);return b;};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const meta=(file,extra={})=>({authorName:'Lina Artist',authorEmail:'lina@example.com',authorURL:'https://lina.example',title:'Quiet Harbour',category:'Landscape',
-  tags:['Sea','Night','sea'],description:'Painted in Krita.',aiTools:'no',rights:true,extension:'png',byteCount:file.length,sha256:sha(file),pixelWidth:3840,pixelHeight:2160,
+  tags:['Sea','Night','sea'],description:'Painted in Krita.',aiTools:'no',rights:true,agreement:'2026-12-11',extension:'png',byteCount:file.length,sha256:sha(file),pixelWidth:3840,pixelHeight:2160,
   palette:{primary:'102030',secondary:'405060',accent:'A0B0C0'},...extra});
 
 async function adminSetup(){
@@ -83,7 +83,7 @@ async function submit(h,file,extra={}){
 test('metadata validation explains each problem',()=>{
   const file=png(4000);
   assert.deepEqual(validateMetadata(meta(file)).tags,['Sea','Night'],'tags are trimmed and de-duplicated');
-  for(const [extra,pattern] of [[{authorEmail:'nope'},/email/],[{pixelWidth:2560,pixelHeight:1440},/3840 × 2160/],[{pixelWidth:3840,pixelHeight:2000},/4K/],[{rights:false},/Confirm/],[{aiTools:undefined},/AI tools/],
+  for(const [extra,pattern] of [[{authorEmail:'nope'},/email/],[{pixelWidth:2560,pixelHeight:1440},/3840 × 2160/],[{pixelWidth:3840,pixelHeight:2000},/4K/],[{rights:false},/Confirm/],[{agreement:undefined},/Artist Agreement/],[{agreement:'2026-01-01'},/Artist Agreement/],[{aiTools:undefined},/AI tools/],
     [{extension:'exe'},/PNG/],[{tags:['a','b','c','d','e','f']},/5 tags/],[{category:'Weapons'},/category/],[{authorURL:'javascript:alert(1)'},/https/],[{byteCount:2001*1024*1024},/2 GB/]])
     assert.throws(()=>validateMetadata(meta(file,extra)),pattern);
 });

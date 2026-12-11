@@ -24,6 +24,8 @@ const CLOCK={styles:['Thin','Bold Aurora','Rounded','Editorial'],placements:['To
 const SCENE_MAGIC='AETHERSCENE1';
 // Up to 2 GB (owner's decision, 5 December 2026): Aether 0.56 and later accept 2 GiB catalog assets
 // (RemoteWallpaperCatalog.maximumAssetBytes). 2,000 MiB stays just below that.
+// The Artist Agreement (dist/artist-agreement.html) the form asks artists to accept. Bump both together.
+export const AGREEMENT_VERSION='2026-12-11';
 export const LIMITS={minLong:3840,minShort:2160,maxBytes:2000*1024*1024,partSize:50*1024*1024,appMaxBytes:2*1024*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
 // 0.54 trusts only r2.dev for assets; keep new entries there until 0.54 is retired (Packaging/R2_CATALOG.md in the app repo).
 const ASSET_BASE='https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev';
@@ -72,6 +74,7 @@ export function validateMetadata(b){
   if(!['primary','secondary','accent'].every(k=>/^[0-9A-F]{6}$/i.test(p[k]||'')))fail('Could not read the colours of the file.');
   if(!['no','yes'].includes(b.aiTools))fail('Tell us whether AI tools were used.');
   if(b.rights!==true)fail('Confirm that you made this work and may share it.');
+  if(b.agreement!==AGREEMENT_VERSION)fail('The Artist Agreement has changed. Reload the page, read it and tick the box again.');
   const focus=cleanFocus(b.focusPoint);
   return {author_name,author_email,author_url,title,category:b.category,tags,description,ai_tools:b.aiTools,kind,extension,
     content_type:format.type,byte_count:b.byteCount,sha256:b.sha256,pixel_width:w,pixel_height:h,
@@ -218,9 +221,9 @@ export async function publicSubmissions(request,env,route,url){
       if(open.n>=LIMITS.openSubmissions||open.bytes+meta.byte_count>LIMITS.stagingBytes)
         return json({error:'The review queue is full right now. Please try again in a few days.'},503);
       const id=crypto.randomUUID(), token=randomHex(32);
-      await env.DB.prepare(`INSERT INTO submissions(id,author_name,author_email,author_url,title,category,tags,description,ai_tools,kind,extension,content_type,byte_count,sha256,pixel_width,pixel_height,palette,upload_token_hash,rights_confirmed_at,ip_hash,focus_x,focus_y)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,meta.author_name,meta.author_email,meta.author_url,meta.title,meta.category,JSON.stringify(meta.tags),meta.description,meta.ai_tools,
-        meta.kind,meta.extension,meta.content_type,meta.byte_count,meta.sha256,meta.pixel_width,meta.pixel_height,JSON.stringify(meta.palette),await hash(token),now(),ipHash,meta.focus_x,meta.focus_y).run();
+      await env.DB.prepare(`INSERT INTO submissions(id,author_name,author_email,author_url,title,category,tags,description,ai_tools,kind,extension,content_type,byte_count,sha256,pixel_width,pixel_height,palette,upload_token_hash,rights_confirmed_at,ip_hash,focus_x,focus_y,agreement_version)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,meta.author_name,meta.author_email,meta.author_url,meta.title,meta.category,JSON.stringify(meta.tags),meta.description,meta.ai_tools,
+        meta.kind,meta.extension,meta.content_type,meta.byte_count,meta.sha256,meta.pixel_width,meta.pixel_height,JSON.stringify(meta.palette),await hash(token),now(),ipHash,meta.focus_x,meta.focus_y,AGREEMENT_VERSION).run();
       const upload=await env.SUBMISSIONS.createMultipartUpload(uploadKey(id),{httpMetadata:{contentType:meta.content_type}});
       await env.DB.prepare('UPDATE submissions SET upload_id=? WHERE id=?').bind(upload.uploadId,id).run();
       return json({id,token,partSize:LIMITS.partSize,parts:partCount(meta.byte_count)},201);
@@ -391,7 +394,7 @@ export async function publishApproved(env){
 
 const publishingOn=async env=>(await env.DB.prepare("SELECT value FROM settings WHERE key='publishing'").first())?.value==='on';
 const publicRow=r=>({id:r.id,status:r.status,authorName:r.author_name,authorEmail:r.author_email,authorURL:r.author_url,title:r.title,
-  category:r.category,tags:JSON.parse(r.tags),description:r.description,aiTools:r.ai_tools,rightsConfirmedAt:r.rights_confirmed_at,kind:r.kind,extension:r.extension,byteCount:r.byte_count,
+  category:r.category,tags:JSON.parse(r.tags),description:r.description,aiTools:r.ai_tools,rightsConfirmedAt:r.rights_confirmed_at,agreementVersion:r.agreement_version,kind:r.kind,extension:r.extension,byteCount:r.byte_count,
   pixelWidth:r.pixel_width,pixelHeight:r.pixel_height,refusalReason:r.refusal_reason,wallpaperID:r.wallpaper_id,
   focusPoint:r.focus_x!=null&&r.focus_y!=null?{x:r.focus_x,y:r.focus_y}:null,
   receivedEmail:r.received_email,decisionEmail:r.decision_email,submittedAt:r.submitted_at,decidedAt:r.decided_at,publishedAt:r.published_at});
@@ -492,7 +495,7 @@ export async function adminSubmissions(request,env,route,url){
       const edited=validateMetadata({authorName:b.authorName??row.author_name,authorEmail:row.author_email,authorURL:row.author_url,
         title:b.title??row.title,category:b.category??row.category,tags:b.tags??JSON.parse(row.tags),description:b.description??row.description,
         extension:row.extension,sceneKind:row.kind,byteCount:row.byte_count,sha256:row.sha256,pixelWidth:row.pixel_width,pixelHeight:row.pixel_height,
-        palette:JSON.parse(row.palette),aiTools:row.ai_tools,rights:true});
+        palette:JSON.parse(row.palette),aiTools:row.ai_tools,rights:true,agreement:AGREEMENT_VERSION}); // re-checks the edited fields only; the accepted agreement is never changed
       await env.DB.prepare('UPDATE submissions SET author_name=?,title=?,category=?,tags=?,description=? WHERE id=?')
         .bind(edited.author_name,edited.title,edited.category,JSON.stringify(edited.tags),edited.description,id).run();
       // The reviewer can move or clear the artist's focus point; leaving the key out keeps it.

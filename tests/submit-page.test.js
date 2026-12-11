@@ -20,3 +20,13 @@ test('submit page sends the subject position and loads the shared picker',()=>{
   assert.match(js,/focusPoint:picker\?\.get\(\)\|\|undefined/);
   assert.match(html,/id="focus-picker"/);assert.match(html,/focus-picker\.css\?v=\d+/);
 });
+test('submit page asks for the current Artist Agreement, which the server requires',async()=>{
+  const {AGREEMENT_VERSION}=await import('../server/submissions.js');
+  const js=readFileSync(new URL('../dist/submit.js',import.meta.url),'utf8'), html=readFileSync(new URL('../dist/submit.html',import.meta.url),'utf8');
+  const page=readFileSync(new URL('../dist/artist-agreement.html',import.meta.url),'utf8');
+  assert.match(html,new RegExp(`<input name="rights" type="checkbox" required data-agreement="${AGREEMENT_VERSION}">`));
+  assert.match(html,/href="artist-agreement\.html"/);
+  assert.match(js,/agreement:f\.rights\.dataset\.agreement/);
+  assert.ok(page.includes(`Version ${AGREEMENT_VERSION}`),'agreement page shows the version the server checks');
+  assert.doesNotMatch(page+html,/\bAuthor\b/,'creators are called Artist');
+});

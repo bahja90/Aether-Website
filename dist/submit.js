@@ -120,7 +120,7 @@ form.addEventListener('submit',async e=>{
   try{
     say('Sending your details…');
     const {id,token,partSize,parts}=await call('/api/submissions',{authorName:f.authorName.value,authorEmail:f.authorEmail.value,authorURL:f.authorURL.value,
-      title:f.title.value,category:f.category.value,tags,description:f.description.value,aiTools:f.aiTools.value,rights:f.rights.checked,
+      title:f.title.value,category:f.category.value,tags,description:f.description.value,aiTools:f.aiTools.value,rights:f.rights.checked,agreement:f.rights.dataset.agreement,
       extension:prepared.extension,sceneKind:prepared.scene?prepared.kind:undefined,byteCount:prepared.file.size,sha256:prepared.sha256,
       pixelWidth:prepared.pixelWidth,pixelHeight:prepared.pixelHeight,palette:prepared.palette,focusPoint:picker?.get()||undefined});
     say('Uploading your wallpaper…');

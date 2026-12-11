@@ -197,7 +197,7 @@ function renderStage() {
   for (const input of [f.title, f.authorName, f.tags, f.category]) input.disabled = !editable;
   const facts = [['File', `${s.extension === 'aetherscene' ? 'Scene with a ' + (s.kind === 'Animated' ? 'video' : 'still') : s.kind === 'Animated' ? 'Video' : 'Still'}, ${s.extension.toUpperCase()}, ${s.pixelWidth} × ${s.pixelHeight} (${quality(s)}), ${(s.byteCount / 1048576).toFixed(1)} MB`],
     ['Email', s.authorEmail], ['Website', s.authorURL || 'None'], ['AI tools', s.aiTools === 'yes' ? 'Yes' : 'No'],
-    ['Rights', `Confirmed ${s.rightsConfirmedAt} UTC`], ['Sent', `${s.submittedAt} UTC`],
+    ['Rights', s.agreementVersion ? `Accepted the Artist Agreement (version ${s.agreementVersion}) on ${s.rightsConfirmedAt} UTC` : `Confirmed the older contribution terms on ${s.rightsConfirmedAt} UTC`], ['Sent', `${s.submittedAt} UTC`],
     ['Emails', `Received: ${s.receivedEmail || '—'}${s.decisionEmail ? `, decision: ${s.decisionEmail}` : ''}`]];
   if (s.publishedAt) facts.push(['Live since', `${s.publishedAt} UTC`]);
   $('#insp-facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, k === 'Website' && s.authorURL ? el('a', { href: s.authorURL, target: '_blank', rel: 'noopener noreferrer', textContent: v }) : v)]));

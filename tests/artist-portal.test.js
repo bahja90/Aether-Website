@@ -7,7 +7,7 @@ import {handle} from '../server/community.js';
 const W1='11111111-1111-1111-1111-111111111111', W2='22222222-2222-2222-2222-222222222222';
 function db(){
   const sql=new DatabaseSync(':memory:');
-  for(const m of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0004-keeps.sql','0005-focus-point.sql','0006-artist-access.sql'])
+  for(const m of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0004-keeps.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql'])
     sql.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));
   const wrap=statement=>({bind(...args){return {async first(){return statement.get(...args)||null;},async all(){return {results:statement.all(...args)};},async run(){const r=statement.run(...args);return {meta:{changes:r.changes}};}}},
     async all(){return {results:statement.all()};},async first(){return statement.get()||null;},async run(){const r=statement.run();return {meta:{changes:r.changes}};}});

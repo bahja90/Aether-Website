@@ -30,3 +30,12 @@ test('submit page asks for the current Artist Agreement, which the server requir
   assert.ok(page.includes(`Version ${AGREEMENT_VERSION}`),'agreement page shows the version the server checks');
   assert.doesNotMatch(page+html,/\bAuthor\b/,'creators are called Artist');
 });
+test('submit page offers exactly the app’s sidebar categories, in the app’s order',async()=>{
+  const {CATEGORY_GROUPS}=await import('../server/submissions.js');
+  const html=readFileSync(new URL('../dist/submit.html',import.meta.url),'utf8');
+  const select=html.match(/<select name="category" required>(.*?)<\/select>/s)[1];
+  const options=[...select.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].slice(1).map(m=>({value:m[1],title:m[2].replace(/&amp;/g,'&')}));
+  assert.deepEqual(options,CATEGORY_GROUPS);
+  // Aether's WallpaperCategory.browsingCategories / browsingTitle (app 0.65), without Unspecified.
+  assert.deepEqual(CATEGORY_GROUPS.map(g=>g.title),['Art & Design','Animals','Anime & Animation','Characters','Fantasy','Gaming','Humor','Movies & TV','Music','Nature','Sci-Fi & Technology','Sports','Vehicles']);
+});

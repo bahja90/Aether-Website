@@ -193,7 +193,7 @@ function renderStage() {
   $('#insp-author').textContent = `by ${s.authorName}`;
   const f = form.elements, editable = s.status === 'pending';
   f.title.value = s.title; f.authorName.value = s.authorName; f.tags.value = s.tags.join(', ');
-  f.category.replaceChildren(...subs.categories.map((c) => new Option(c, c, false, c === s.category)));
+  f.category.replaceChildren(...[...subs.categories, ...(subs.categories.some((c) => c.value === s.category) ? [] : [{ value: s.category, title: s.category }])].map((c) => new Option(c.title, c.value, false, c.value === s.category)));
   for (const input of [f.title, f.authorName, f.tags, f.category]) input.disabled = !editable;
   const facts = [['File', `${s.extension === 'aetherscene' ? 'Scene with a ' + (s.kind === 'Animated' ? 'video' : 'still') : s.kind === 'Animated' ? 'Video' : 'Still'}, ${s.extension.toUpperCase()}, ${s.pixelWidth} × ${s.pixelHeight} (${quality(s)}), ${(s.byteCount / 1048576).toFixed(1)} MB`],
     ['Email', s.authorEmail], ['Website', s.authorURL || 'None'], ['AI tools', s.aiTools === 'yes' ? 'Yes' : 'No'],

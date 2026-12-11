@@ -42,7 +42,7 @@ const existing={id:'9E102661-4420-58D3-881D-4FB2E3C78AA9',title:'Violet Current'
 function png(size){const b=new Uint8Array(size);b.set([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A]);for(let i=8;i<size;i++)b[i]=i%251;return b;}
 const jpeg=()=>{const b=new Uint8Array(500);b.set([0xFF,0xD8,0xFF,0xE0]);return b;};
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const meta=(file,extra={})=>({authorName:'Lina Artist',authorEmail:'lina@example.com',authorURL:'https://lina.example',title:'Quiet Harbour',category:'Landscape',
+const meta=(file,extra={})=>({authorName:'Lina Artist',authorEmail:'lina@example.com',authorURL:'https://lina.example',title:'Quiet Harbour',category:'Nature',
   tags:['Sea','Night','sea'],description:'Painted in Krita.',aiTools:'no',rights:true,agreement:'2026-12-11',extension:'png',byteCount:file.length,sha256:sha(file),pixelWidth:3840,pixelHeight:2160,
   palette:{primary:'102030',secondary:'405060',accent:'A0B0C0'},...extra});
 
@@ -84,7 +84,7 @@ test('metadata validation explains each problem',()=>{
   const file=png(4000);
   assert.deepEqual(validateMetadata(meta(file)).tags,['Sea','Night'],'tags are trimmed and de-duplicated');
   for(const [extra,pattern] of [[{authorEmail:'nope'},/email/],[{pixelWidth:2560,pixelHeight:1440},/3840 × 2160/],[{pixelWidth:3840,pixelHeight:2000},/4K/],[{rights:false},/Confirm/],[{agreement:undefined},/Artist Agreement/],[{agreement:'2026-01-01'},/Artist Agreement/],[{aiTools:undefined},/AI tools/],
-    [{extension:'exe'},/PNG/],[{tags:['a','b','c','d','e','f']},/5 tags/],[{category:'Weapons'},/category/],[{authorURL:'javascript:alert(1)'},/https/],[{byteCount:2001*1024*1024},/2 GB/]])
+    [{extension:'exe'},/PNG/],[{tags:['a','b','c','d','e','f']},/5 tags/],[{category:'Weapons'},/category/],[{category:'Landscape'},/category/],[{authorURL:'javascript:alert(1)'},/https/],[{byteCount:2001*1024*1024},/2 GB/]])
     assert.throws(()=>validateMetadata(meta(file,extra)),pattern);
 });
 
@@ -119,7 +119,7 @@ test('full flow: submit, email, approve while publishing is off, turn on, entry 
     catalog=JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());
     const entry=catalog.wallpapers[1];
     assert.equal(catalog.wallpapers[0].id,existing.id,'existing entries kept in order');
-    assert.equal(entry.title,'Quiet Harbour at Night');assert.equal(entry.author,'Lina Artist');assert.deepEqual(entry.tags,['Sea']);assert.equal(entry.category,'Landscape');
+    assert.equal(entry.title,'Quiet Harbour at Night');assert.equal(entry.author,'Lina Artist');assert.deepEqual(entry.tags,['Sea']);assert.equal(entry.category,'Nature');
     assert.equal(entry.remoteAsset.sha256,sha(file));assert.equal(entry.remoteAsset.byteCount,file.length);
     assert.match(entry.remoteAsset.url,/^https:\/\/pub-d4eb33962237430cb93ba7ef5996bdda\.r2\.dev\/community\/quiet-harbour-at-night-[0-9a-f]{8}\.png$/);
     assert.ok(validateEntry(entry));

@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- Source for dist/assets/og-image.png (1200×630 share preview). Render with: node tools/og/render.mjs -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: "Bricolage"; src: url("../../dist/fonts/bricolage-latin.woff2") format("woff2-variations"); font-weight: 200 800; font-stretch: 75% 100%; }
+:root { --ribbon: linear-gradient(100deg, #7CC4FF, #9AA6FF 30%, #8E5BFF 62%, #E26BFF 88%, #FF9E7A); }
+html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+body {
+  background: radial-gradient(900px 420px at 50% 112%, #2C1D63 0%, #17143A 45%, #0E0C24 75%);
+  color: #DCDDF6; font-family: "Bricolage", sans-serif; font-variation-settings: "opsz" 14;
+  -webkit-font-smoothing: antialiased; position: relative;
+}
+.mark { position: absolute; left: 64px; top: 52px; display: flex; align-items: center; gap: 14px; font-size: 26px; font-weight: 600; color: #fff; letter-spacing: -.01em; }
+.mark img { width: 44px; height: 44px; }
+.url { position: absolute; right: 64px; top: 60px; font-size: 22px; color: #A7A8CC; }
+h1 { position: absolute; left: 64px; right: 64px; top: 118px; margin: 0; color: #fff;
+  font-variation-settings: "opsz" 96; font-stretch: 78%; font-weight: 720; letter-spacing: -.035em; line-height: .95; font-size: 84px; white-space: nowrap; }
+h1 .r { background: var(--ribbon); -webkit-background-clip: text; background-clip: text; color: transparent; padding-bottom: .08em; }
+.lineup { position: absolute; left: 50px; right: 50px; bottom: 6px; margin: 0; }
+.lineup canvas { width: 100%; aspect-ratio: 1000 / 400; display: block; }
+</style>
+</head>
+<body class="home">
+<div class="mark"><img src="../../dist/assets/aether-monogram.png" alt="">Aether Engine</div>
+<div class="url">aetherart.app</div>
+<h1>One scene. <span class="r">Every screen</span> you own.</h1>
+<figure class="lineup"><canvas id="lineup"></canvas></figure>
+<!-- The site's own hero drawing, so the preview matches the live page. -->
+<script src="../../dist/home.js"></script>
+</body>
+</html>

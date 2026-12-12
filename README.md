@@ -42,3 +42,6 @@ Copyright 2026 Mohamed Babiker. Artwork and branding are not licensed for redist
 - Review complaints, document evidence and decisions, restrict future distribution when appropriate, and assess a response before restoring content.
 - Policy and privacy text describe the workflow; they do not establish rights in the current catalog or resolve Apple's declaration.
 - No new service, payment provider or paid infrastructure is introduced.
+
+## Share previews
+Public pages carry Open Graph and Twitter Card tags pointing at `dist/assets/og-image.png` (1200×630). The image is drawn from the homepage's own hero code: edit `tools/og/og-image.html`, then run `node tools/og/render.mjs` (needs Playwright with Chromium). `tests/share-preview.test.js` checks the tags and the image size.

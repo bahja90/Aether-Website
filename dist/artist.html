@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Sign up or log in to send your wallpapers to Aether and follow how they do."><title>Artists — Aether Art</title><link rel="stylesheet" href="site.css?v=3"><link rel="icon" href="assets/aether-monogram.png"><meta name="theme-color" content="#0E0C24"><meta name="robots" content="noindex"><link rel="stylesheet" href="submit.css?v=8"><link rel="stylesheet" href="focus-picker.css?v=1"><link rel="stylesheet" href="artist.css?v=4"></head><body>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Sign up or log in to send your wallpapers to Aether and follow how they do."><title>Artists — Aether Art</title><link rel="stylesheet" href="site.css?v=3"><link rel="icon" href="assets/aether-monogram.png"><meta name="theme-color" content="#0E0C24"><meta name="robots" content="noindex"><link rel="stylesheet" href="submit.css?v=8"><link rel="stylesheet" href="focus-picker.css?v=1"><link rel="stylesheet" href="artist.css?v=5"></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar">
   <a class="mark" href="/" aria-label="Aether Engine home"><img src="assets/aether-monogram.png" alt="" width="28" height="28"><span>Aether Engine</span></a>
@@ -22,6 +22,7 @@
     <p>Make a free artist account to send your wallpapers, follow every review, and see how many people download, keep and rate your work. No password: we email you a code each time you log in.</p>
     <ul class="perks">
       <li>Send stills, animated wallpapers and Scenes from your own page</li>
+      <li>Add Aether’s effects and your own clock in Scene Studio, no Mac needed</li>
       <li>See what is in review, accepted or not accepted, and why</li>
       <li>Downloads, keeps and ratings for every published wallpaper</li>
       <li>Your profile picture, bio and links, credited in Aether</li>
@@ -80,6 +81,7 @@
   <nav class="portal-tabs" role="tablist" aria-label="Your page">
     <button type="button" role="tab" data-tab="work" aria-selected="true">My Work</button>
     <button type="button" role="tab" data-tab="submit" aria-selected="false">Submit Art</button>
+    <button type="button" role="tab" data-tab="studio" aria-selected="false">Scene Studio</button>
     <button type="button" role="tab" data-tab="profile" aria-selected="false">Profile</button>
     <button type="button" role="tab" data-tab="account" aria-selected="false">Account</button>
   </nav>
@@ -114,6 +116,45 @@
 <button class="button magnetic" id="send" type="submit">Send for review</button>
 </form>
     <div id="done" hidden><h2>Sent. Thank you!</h2><p id="done-text">Your wallpaper is waiting for review. It’s on My Work now, and we’ll email you when the review is done.</p><p><button class="button small" type="button" data-go="work">See My Work</button> <button class="button small ghost" type="button" id="again">Send Another</button></p></div>
+  </div>
+
+  <div class="tab" id="tab-studio" role="tabpanel" hidden>
+    <p class="muted lead">Bring your picture or video to life with Aether’s effects and a clock of your own design, right here in your browser. No Mac needed. Your file stays on your computer until you send it.</p>
+    <label class="studio-drop drop" id="studio-drop">
+      <input type="file" id="studio-input" hidden accept=".png,.jpg,.jpeg,.heic,.webp,.mp4,.mov,.m4v,image/png,image/jpeg,image/heic,image/webp,video/mp4,video/quicktime">
+      <div id="studio-empty"><strong>Choose or drop a picture or video</strong><span>PNG, JPEG, HEIC, WebP, MP4 or MOV. At least 3840 × 2160 (4K) to publish in Aether.</span></div>
+    </label>
+    <div class="studio" id="studio-editor" hidden>
+      <div class="studio-preview">
+        <div class="studio-stage" id="studio-stage"><canvas id="studio-canvas" aria-hidden="true"></canvas></div>
+        <p class="fine" id="studio-file"></p>
+        <p class="fine" id="studio-note"></p>
+        <p class="fine">A preview: Aether draws the real effects in full quality on the Mac.</p>
+        <button type="button" class="button small ghost" id="studio-change">Change Picture or Video</button>
+      </div>
+      <div class="studio-controls">
+        <label for="studio-title" class="studio-label">Title</label>
+        <input id="studio-title" maxlength="100">
+        <h3>Effects <span class="optional" id="studio-count"></span></h3>
+        <ul class="effects" id="studio-effects"></ul>
+        <h3>Clock</h3>
+        <label class="check"><input type="checkbox" id="clock-on"> <span>Add a clock to this scene</span></label>
+        <div id="clock-options" class="clock-options" hidden>
+          <label>Style<select id="clock-style"></select></label>
+          <label>Colour<select id="clock-color"></select></label>
+          <label>Placement<select id="clock-placement"></select></label>
+          <label class="slider"><span>Size</span><input type="range" id="clock-size" min="0.5" max="2" step="0.05" value="1"><output id="clock-size-out">100%</output></label>
+          <label class="check"><input type="checkbox" id="clock-date" checked> <span>Show the date</span></label>
+          <label class="check"><input type="checkbox" id="clock-seconds"> <span>Show seconds</span></label>
+          <label class="check"><input type="checkbox" id="clock-greeting"> <span>“Good morning” above the time</span></label>
+        </div>
+        <div class="studio-actions">
+          <button type="button" class="button" id="studio-send">Send for Review</button>
+          <button type="button" class="button ghost" id="studio-download">Download .aetherscene</button>
+        </div>
+        <p class="status" id="studio-status" role="status" aria-live="polite"></p>
+      </div>
+    </div>
   </div>
 
   <div class="tab" id="tab-profile" role="tabpanel" hidden>
@@ -180,5 +221,5 @@
     <a href="artist-agreement.html">Artist Agreement</a><a href="content-terms.html">Content terms</a><a href="copyright.html">Copyright and reports</a><a href="brand.html">Our identity</a>
   </nav>
   <p>© 2026 Mohamed Babiker. Mac, MacBook Air, MacBook Pro, iMac, Studio Display and Pro Display XDR are trademarks of Apple Inc.</p>
-</footer><script src="artist.js?v=4" type="module"></script><script src="submit.js?v=8" type="module"></script>
+</footer><script src="artist.js?v=5" type="module"></script><script src="submit.js?v=8" type="module"></script><script src="studio.js?v=1" type="module"></script>
 </body></html>

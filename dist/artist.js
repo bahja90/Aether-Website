@@ -101,7 +101,7 @@ $('onboard-form').addEventListener('submit',async e=>{
 });
 
 /* ---------- The portal ---------- */
-const tabs=['work','submit','profile','account'];
+const tabs=['work','submit','studio','profile','account'];
 function openTab(name,push=true){
   if(!tabs.includes(name))name='work';
   for(const b of document.querySelectorAll('.portal-tabs button'))b.setAttribute('aria-selected',String(b.dataset.tab===name));

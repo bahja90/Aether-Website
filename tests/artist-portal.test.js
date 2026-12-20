@@ -7,7 +7,7 @@ import {handle} from '../server/community.js';
 const W1='11111111-1111-1111-1111-111111111111', W2='22222222-2222-2222-2222-222222222222';
 function db(){
   const sql=new DatabaseSync(':memory:');
-  for(const m of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0004-keeps.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql'])
+  for(const m of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0004-keeps.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql','0008-artist-accounts.sql'])
     sql.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));
   const wrap=statement=>({bind(...args){return {async first(){return statement.get(...args)||null;},async all(){return {results:statement.all(...args)};},async run(){const r=statement.run(...args);return {meta:{changes:r.changes}};}}},
     async all(){return {results:statement.all()};},async first(){return statement.get()||null;},async run(){const r=statement.run();return {meta:{changes:r.changes}};}});
@@ -45,20 +45,112 @@ async function signIn(env,sent,email='lina@example.com'){
   return {cookie:cookie.split(';')[0],token};
 }
 
-test('sign-in answers the same for any email and only emails artists who sent art',async()=>{
+test('anyone can sign up: a code and a link by email, the same answer every time, nothing for a blocked account',async()=>{
   const {env,sent,restore}=setup();
   try{
     submission(env.DB.sql,{title:'Dune',status:'pending'});
-    const unknown=await handle(req('artist/sign-in',{method:'POST',payload:{email:'nobody@example.com'}}),env);
+    const fresh=await handle(req('artist/sign-in',{method:'POST',payload:{email:'new.artist@example.com'}}),env);
     const known=await handle(req('artist/sign-in',{method:'POST',payload:{email:'Lina@Example.com'}}),env);
-    assert.deepEqual(await unknown.json(),await known.json());
-    assert.equal(sent.length,1);
-    assert.equal(sent[0].to[0],'lina@example.com');
-    assert.match(sent[0].text,/https:\/\/aetherart\.app\/artist\.html#t=[0-9a-f]{64}/);
-    assert.equal(env.DB.sql.prepare('SELECT count(*) n FROM artist_links').get().n,1);
-    assert.notEqual(env.DB.sql.prepare('SELECT token_hash FROM artist_links').get().token_hash,sent[0].text.match(/#t=(\w+)/)[1],'only the hash is stored');
+    assert.deepEqual(await fresh.json(),await known.json());
+    assert.deepEqual(sent.map(m=>m.to[0]),['new.artist@example.com','lina@example.com']);
+    assert.match(sent[1].subject,/^\d{6} is your Aether Art code$/);
+    assert.match(sent[1].text,/https:\/\/aetherart\.app\/artist\.html#t=[0-9a-f]{64}/);
+    const code=sent[1].subject.slice(0,6);
+    assert.ok(!JSON.stringify(env.DB.sql.prepare('SELECT * FROM artist_codes').all()).includes(code),'only the hash is stored');
     assert.equal((await handle(req('artist/sign-in',{method:'POST',payload:{email:'not an email'}}),env)).status,400);
     assert.equal((await handle(req('artist/sign-in',{method:'POST',payload:{email:'lina@example.com'},origin:'https://evil.example'}),env)).status,403);
+    env.DB.sql.exec("INSERT INTO artists(id,email,name,status) VALUES('"+'b'.repeat(32)+"','lina@example.com','Lina','blocked')");
+    const before=sent.length;
+    assert.equal((await handle(req('artist/sign-in',{method:'POST',payload:{email:'lina@example.com'},ip:'192.0.2.11'}),env)).status,200);
+    assert.equal(sent.length,before,'a blocked account gets no code');
+  }finally{restore();}
+});
+
+test('the 6-digit code logs in once, wrong codes lock it after five tries, and a new artist starts without a name',async()=>{
+  const {env,sent,restore}=setup();
+  try{
+    await handle(req('artist/sign-in',{method:'POST',payload:{email:'mira@example.com'}}),env);
+    const code=sent.at(-1).subject.slice(0,6), wrong=code==='000000'?'111111':'000000';
+    const verify=(c,ip='192.0.2.20')=>handle(req('artist/verify',{method:'POST',payload:{email:'mira@example.com',code:c},ip}),env);
+    assert.equal((await verify(wrong)).status,400);
+    const ok=await verify(code);assert.equal(ok.status,200);
+    const cookie=ok.headers.get('Set-Cookie').split(';')[0];assert.match(ok.headers.get('Set-Cookie'),/Path=\/api;/);
+    assert.equal((await verify(code)).status,400,'used once');
+    const me=await (await handle(req('artist/me',{cookie}),env)).json();
+    assert.equal(me.needsProfile,true);assert.equal(me.profile.email,'mira@example.com');assert.deepEqual(me.items,[]);
+    await handle(req('artist/sign-in',{method:'POST',payload:{email:'mira@example.com'},ip:'192.0.2.21'}),env);
+    const next=sent.at(-1).subject.slice(0,6), bad=next==='000000'?'111111':'000000';
+    for(let i=0;i<5;i++)await verify(bad,`192.0.2.${30+i}`);
+    assert.equal((await verify(next,'192.0.2.40')).status,400,'locked after five wrong tries');
+  }finally{restore();}
+});
+
+test('profile: name, bio, links and picture are checked and saved; work in review takes the new name',async()=>{
+  const {env,sent,restore}=setup();
+  try{
+    const pending=submission(env.DB.sql,{title:'Waiting',status:'pending'});
+    const stored=new Map();env.SUBMISSIONS={async put(k,b){stored.set(k,b);},async get(k){return stored.has(k)?{body:new Response(stored.get(k)).body}:null;},async delete(keys){for(const k of [].concat(keys))stored.delete(k);}};
+    const {cookie}=await signIn(env,sent);
+    env.DB.sql.exec("UPDATE submissions SET artist_id=(SELECT id FROM artists WHERE email='lina@example.com')");
+    const put=(payload)=>handle(req('artist/profile',{method:'PUT',payload,cookie}),env);
+    assert.equal((await put({name:'L'})).status,400);
+    assert.equal((await put({name:'Lina Ortiz',links:['https://evil.example/me']})).status,400,'only known social sites');
+    assert.equal((await put({name:'Lina Ortiz',website:'javascript:alert(1)'})).status,400);
+    const saved=await (await put({name:'Lina Ortiz',bio:'Painter of quiet seas.',website:'https://lina.example',links:['https://www.instagram.com/lina','https://www.instagram.com/lina'],publicProfile:true})).json();
+    assert.deepEqual(saved.profile.links,['https://www.instagram.com/lina']);assert.equal(saved.profile.publicProfile,true);
+    assert.equal(env.DB.sql.prepare('SELECT author_name FROM submissions WHERE id=?').get(pending).author_name,'Lina Ortiz');
+    const jpeg=new Uint8Array(500);jpeg.set([0xFF,0xD8,0xFF,0xE0]);
+    const pic=await handle(new Request('https://aetherart.app/api/artist/avatar',{method:'PUT',headers:{Origin:'https://aetherart.app',Cookie:cookie},body:jpeg}),env);
+    assert.equal(pic.status,200);const url=(await pic.json()).avatar;
+    const served=await handle(new Request('https://aetherart.app'+url),env);assert.equal(served.status,200);assert.equal(served.headers.get('content-type'),'image/jpeg');
+    const png=new Uint8Array(500);png.set([0x89,0x50,0x4E,0x47]);
+    assert.equal((await handle(new Request('https://aetherart.app/api/artist/avatar',{method:'PUT',headers:{Origin:'https://aetherart.app',Cookie:cookie},body:png}),env)).status,400);
+  }finally{restore();}
+});
+
+test('changing email needs a code sent to the new address, and moves the submissions and session with it',async()=>{
+  const {env,sent,restore}=setup();
+  try{
+    const id=submission(env.DB.sql,{title:'Waiting',status:'pending'});
+    const {cookie}=await signIn(env,sent);
+    assert.equal((await handle(req('artist/email',{method:'POST',payload:{email:'lina@example.com'},cookie}),env)).status,400);
+    assert.equal((await handle(req('artist/email',{method:'POST',payload:{email:'lina@new.example'},cookie}),env)).status,200);
+    assert.equal(sent.at(-1).to[0],'lina@new.example');const code=sent.at(-1).subject.slice(0,6);
+    const ok=await handle(req('artist/email/verify',{method:'POST',payload:{email:'lina@new.example',code},cookie}),env);
+    assert.equal(ok.status,200);
+    assert.equal(env.DB.sql.prepare('SELECT author_email FROM submissions WHERE id=?').get(id).author_email,'lina@new.example');
+    const me=await (await handle(req('artist/me',{cookie}),env)).json();assert.equal(me.email,'lina@new.example');assert.equal(me.items.length,1);
+  }finally{restore();}
+});
+
+test('closing an account withdraws work in review, can take published work down, and signs out',async()=>{
+  const {env,sent,deleted,restore}=setup();
+  try{
+    const pending=submission(env.DB.sql,{title:'Waiting',status:'pending'});
+    submission(env.DB.sql,{title:'Dune',status:'published',wallpaper:W1});
+    const {cookie}=await signIn(env,sent);
+    const exported=await handle(req('artist/export',{cookie}),env);
+    assert.match(exported.headers.get('content-disposition'),/attachment/);assert.equal((await exported.json()).submissions.length,2);
+    const r=await handle(req('artist/account',{method:'DELETE',payload:{takeDown:false},cookie}),env);
+    assert.equal(r.status,200);assert.match(r.headers.get('Set-Cookie'),/Max-Age=0/);
+    assert.equal(env.DB.sql.prepare('SELECT status FROM submissions WHERE id=?').get(pending).status,'withdrawn');
+    assert.ok(deleted.some(k=>k.includes(pending)));
+    assert.equal(env.DB.sql.prepare("SELECT count(*) n FROM artists WHERE email='lina@example.com'").get().n,0);
+    assert.equal(env.DB.sql.prepare("SELECT status FROM submissions WHERE title='Dune'").get().status,'published','kept live, credited');
+    assert.equal((await handle(req('artist/me',{cookie}),env)).status,401);
+  }finally{restore();}
+});
+
+test('asking for a live wallpaper to be removed tells the owner',async()=>{
+  const {env,sent,restore}=setup();
+  try{
+    env.ADMIN_EMAIL='contact@aetherart.app';
+    const live=submission(env.DB.sql,{title:'Dune',status:'published',wallpaper:W1});
+    const pending=submission(env.DB.sql,{title:'Waiting',status:'pending'});
+    const {cookie}=await signIn(env,sent);
+    assert.equal((await handle(req(`artist/submissions/${pending}/request-removal`,{method:'POST',payload:{},cookie}),env)).status,404);
+    assert.equal((await handle(req(`artist/submissions/${live}/request-removal`,{method:'POST',payload:{},cookie}),env)).status,200);
+    assert.equal(sent.at(-1).to[0],'contact@aetherart.app');assert.match(sent.at(-1).subject,/Removal request: “Dune”/);
   }finally{restore();}
 });
 

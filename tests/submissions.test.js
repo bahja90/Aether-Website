@@ -7,7 +7,7 @@ import {handle} from '../server/community.js';
 import {validateMetadata,validateEntry,catalogEntry,signatureMatches,LIMITS,parseSceneManifest,sanitizeScene,cleanFocus} from '../server/submissions.js';
 
 const originalFetch=globalThis.fetch;
-function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql','0008-artist-accounts.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
   return {sql,prepare(query){const st=sql.prepare(query);const api=args=>({async first(){return st.get(...args)||null;},async all(){return {results:st.all(...args)};},async run(){const r=st.run(...args);return {meta:{changes:r.changes}};}});return {bind:(...a)=>api(a),...api([])};}};}
 
 async function bytesOf(body){
@@ -450,5 +450,29 @@ test('emails: new wording, the review link, and only our own pictures',async()=>
     await sendEmail({RESEND_API_KEY:'k'},{to:'a@b.co',subject:'s',text:'t',image:'https://evil.example/x.jpg'});
     await sendEmail({RESEND_API_KEY:'k'},{to:'a@b.co',subject:'s',text:'t',image:'https://cdn.aetherart.app/community/x-1.jpg'});
     assert.ok(!bodies[0].html.includes('<img'));assert.ok(bodies[1].html.includes('<img src="https://cdn.aetherart.app/community/x-1.jpg"'));
+  }finally{globalThis.fetch=originalFetch;}
+});
+
+test('artist accounts: work sent while logged in is credited from the profile; the open form can be switched off',async()=>{
+  const h=harness();await h.init();
+  try{
+    const token='c'.repeat(64), id='a'.repeat(32);
+    h.env.DB.sql.prepare("INSERT INTO artists(id,email,name,website) VALUES(?,?,?,?)").run(id,'mira@example.com','Mira Sol','https://mira.example');
+    h.env.DB.sql.prepare("INSERT INTO artist_sessions(token_hash,email,expires_at) VALUES(?,?,datetime('now','+1 day'))").run(sha(token),'mira@example.com');
+    const cookie={Cookie:`aether_artist=${token}`};
+    let status=await (await h.call('submissions/status','GET',undefined,cookie)).json();
+    assert.deepEqual(status,{open:true,openForm:true,signedIn:true,needsProfile:false});
+    const file=png(4300);
+    const created=await h.call('submissions','POST',meta(file,{authorName:'Someone Else',authorEmail:'other@example.com'}),cookie);
+    assert.equal(created.status,201);const sub=await created.json();
+    const row=h.env.DB.sql.prepare('SELECT author_name,author_email,author_url,artist_id FROM submissions WHERE id=?').get(sub.id);
+    assert.deepEqual({...row},{author_name:'Mira Sol',author_email:'mira@example.com',author_url:'https://mira.example',artist_id:id});
+    assert.equal((await h.adminCall('admin/settings/open-form','PUT',{value:'off'})).status,200);
+    assert.equal((await h.call('submissions','POST',meta(png(4400)),{'CF-Connecting-IP':'192.0.2.50'})).status,401,'anonymous form is closed');
+    assert.equal((await h.call('submissions','POST',meta(png(4500)),{...cookie,'CF-Connecting-IP':'192.0.2.51'})).status,201,'accounts still submit');
+    status=await (await h.call('submissions/status')).json();assert.equal(status.openForm,false);assert.equal(status.signedIn,false);
+    h.env.DB.sql.exec("UPDATE artists SET status='blocked'");
+    assert.equal((await h.call('submissions','POST',meta(png(4600)),{...cookie,'CF-Connecting-IP':'192.0.2.52'})).status,403);
+    assert.equal((await (await h.adminCall('admin/submissions')).json()).openForm,'off');
   }finally{globalThis.fetch=originalFetch;}
 });

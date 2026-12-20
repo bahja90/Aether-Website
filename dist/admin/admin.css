@@ -242,3 +242,19 @@ dialog textarea { margin-top: 6px; resize: vertical; }
 @media (hover: none) { .tile .take-down { opacity: 1; } }
 .decision[hidden] { display: none; }
 dialog label.check { display: flex; flex-direction: row; justify-content: flex-start; gap: 8px; } dialog label.check input { width: auto; flex: none; margin: 0; }
+/* Artist accounts */
+.accounts-head { margin-top: 36px; }
+.accounts-head h2 { margin: 0 0 4px; }
+.account-pic { width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; align-self: center; background: linear-gradient(135deg,#8E5BFF,#E26BFF) center / cover no-repeat; color: #fff; font-weight: 700; font-size: 14px; }
+.accounts .who { align-items: center; }
+.accounts .bio { margin: 0; color: var(--muted, #b9b6d6); font-size: 14px; }
+.accounts li.blocked { opacity: .65; }
+.account-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ghost-danger { background: transparent !important; box-shadow: inset 0 0 0 1px #FF9E7A66 !important; color: #FFC2AB !important; }
+.artist-tools label.check { display: flex; gap: 8px; align-items: center; }
+.accounts-head { display: block; }
+.accounts-head p { margin-top: 4px; }
+.artist-tools label.check { flex-basis: 100%; justify-content: flex-start; }
+.artist-tools label.check input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: #8E5BFF; }
+.account-actions button { padding: 7px 12px; border-radius: 9px; background: #ffffff10; color: #fff; font-weight: 550; font-size: 14px; }
+.account-actions .ghost-danger { border-radius: 9px; }

@@ -103,6 +103,12 @@ async function call(path,payload,token){
   const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||'Something went wrong. Please try again.');return data;
 }
 
+// On the artist page, "Send another" starts a fresh form in place.
+$('#again')?.addEventListener('click',()=>{
+  form.reset();prepared=null;picker=null;$('#preview').hidden=true;say('');
+  form.hidden=false;$('#done').hidden=true;form.scrollIntoView({behavior:'smooth'});
+});
+
 const fileInput=form.elements.file;
 fileInput.addEventListener('change',()=>prepare(fileInput.files[0]).catch(e=>{prepared=null;say(e.message,true);}));
 const drop=$('#drop');
@@ -119,7 +125,7 @@ form.addEventListener('submit',async e=>{
   send.disabled=true;progress.hidden=false;progress.value=0;
   try{
     say('Sending your details…');
-    const {id,token,partSize,parts}=await call('/api/submissions',{authorName:f.authorName.value,authorEmail:f.authorEmail.value,authorURL:f.authorURL.value,
+    const {id,token,partSize,parts}=await call('/api/submissions',{authorName:f.authorName?.value,authorEmail:f.authorEmail?.value,authorURL:f.authorURL?.value,
       title:f.title.value,category:f.category.value,tags,description:f.description.value,aiTools:f.aiTools.value,rights:f.rights.checked,agreement:f.rights.dataset.agreement,
       extension:prepared.extension,sceneKind:prepared.scene?prepared.kind:undefined,byteCount:prepared.file.size,sha256:prepared.sha256,
       pixelWidth:prepared.pixelWidth,pixelHeight:prepared.pixelHeight,palette:prepared.palette,focusPoint:picker?.get()||undefined});
@@ -136,7 +142,8 @@ form.addEventListener('submit',async e=>{
     progress.value=100;say('Verifying the upload…');
     const result=await call(`/api/submissions/${id}/complete`,{},token);
     form.hidden=true;$('#done').hidden=false;
-    if(!result.email)$('#done-text').textContent='Your wallpaper is waiting for review. You will hear from us by email when the review is done.';
+    if(!result.email&&f.authorEmail)$('#done-text').textContent='Your wallpaper is waiting for review. You will hear from us by email when the review is done.';
+    document.dispatchEvent(new CustomEvent('aether:submitted',{detail:{id}}));
     $('#done').scrollIntoView({behavior:'smooth'});
   }catch(err){say(err.message,true);}
   finally{send.disabled=false;progress.hidden=true;}

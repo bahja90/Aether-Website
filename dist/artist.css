@@ -43,3 +43,66 @@
 .empty { color: var(--muted-dark); }
 @media (max-width: 640px) { .item { grid-template-columns: 1fr; } }
 .pill.removed, .pill.withdrawn { background: #ffffff14; color: #D7D5EE; }
+
+/* ---------- Accounts (20 December 2026): sign up / log in, onboarding, portal ---------- */
+.button.ghost { background: transparent; box-shadow: inset 0 0 0 1px #ffffff33; color: #fff; }
+.welcome { display: grid; grid-template-columns: 1.1fr .9fr; gap: 3rem; align-items: start; padding-top: 1rem; }
+.welcome-copy p { max-width: 34rem; }
+.perks { list-style: none; padding: 0; margin: 1.8rem 0 0; display: grid; gap: .75rem; }
+.perks li { position: relative; padding-left: 1.8rem; color: var(--text-dark); max-width: none; margin: 0; }
+.perks li::before { content: ""; position: absolute; left: 0; top: .45em; width: .7rem; height: .7rem; border-radius: 50%; background: var(--ribbon, linear-gradient(135deg,#8E5BFF,#E26BFF)); box-shadow: 0 0 12px #8E5BFF88; }
+.auth-card, .panel { padding: 1.6rem; border-radius: var(--radius-l); background: #ffffff08; box-shadow: inset 0 0 0 1px #ffffff14; }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; padding: .3rem; margin-bottom: 1.4rem; border-radius: 14px; background: #0E0C24; }
+.auth-tabs button, .portal-tabs button, .filters button { font: 600 .95rem "Bricolage", system-ui, sans-serif; color: var(--muted-dark); background: transparent; border: 0; border-radius: 10px; padding: .6rem .9rem; cursor: pointer; }
+.auth-tabs button[aria-selected=true] { background: #8E5BFF; color: #fff; }
+.auth-card h2, .panel h2, .onboarding h2 { font: 650 1.25rem "Bricolage", system-ui, sans-serif; color: #fff; margin: 0 0 .4rem; }
+.auth-card form, .panel form, #onboard-form { display: grid; gap: .55rem; }
+.auth-card label, .panel label:not(.check):not(.file-button), #onboard-form label:not(.file-button) { font-weight: 550; color: #fff; margin-top: .5rem; }
+.artist-page input:not([type=checkbox]):not([type=file]), .artist-page textarea { width: 100%; min-width: 0; font: 400 1rem "Bricolage", system-ui, sans-serif; color: #fff; background: var(--night, #0E0C24); border: 1px solid #ffffff22; border-radius: 12px; padding: .8rem .95rem; }
+.artist-page input:focus, .artist-page textarea:focus { outline: none; border-color: var(--violet); box-shadow: 0 0 0 4px #8E5BFF33; }
+.auth-card .button, #onboard-form > .button, #profile-form > .button { justify-self: start; margin-top: .6rem; }
+.code-input { font-size: 1.6rem !important; letter-spacing: .4em; font-variant-numeric: tabular-nums; max-width: 14rem; text-align: center; }
+.fine { font-size: .85rem; color: var(--muted-dark); margin: .3rem 0 0; }
+.link { background: none; border: 0; padding: 0; color: var(--peri, #9AA6FF); font: inherit; cursor: pointer; text-decoration: underline; }
+.onboarding { max-width: 40rem; }
+.onboarding .panel { margin-top: 1.6rem; }
+.avatar-row { display: flex; gap: 1.2rem; align-items: center; margin-bottom: .6rem; flex-wrap: wrap; }
+.avatar-actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+.avatar-actions .fine { flex-basis: 100%; }
+.avatar { width: 3.4rem; height: 3.4rem; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; background: linear-gradient(135deg,#8E5BFF,#E26BFF) center / cover no-repeat; color: #fff; font: 700 1.4rem "Bricolage", system-ui, sans-serif; box-shadow: 0 0 0 2px #ffffff22; }
+.avatar.big { width: 6rem; height: 6rem; font-size: 2.4rem; }
+.file-button { cursor: pointer; }
+.portal-head { display: flex; align-items: center; gap: 1rem; padding-top: .5rem; }
+.portal-head .who { flex: 1; min-width: 0; }
+.portal-head h1 { margin: 0; font-size: clamp(1.8rem, 4vw, 2.6rem); }
+.portal-head .muted { margin: .2rem 0 0; }
+.portal-tabs { display: flex; gap: .3rem; margin: 2rem 0 1.6rem; padding: .3rem; border-radius: 14px; background: #ffffff08; box-shadow: inset 0 0 0 1px #ffffff12; overflow-x: auto; }
+.portal-tabs button { white-space: nowrap; }
+.portal-tabs button[aria-selected=true] { background: #ffffff14; color: #fff; }
+.tab .totals { margin-top: 0; }
+.filters { display: flex; gap: .4rem; flex-wrap: wrap; margin: 0 0 1rem; }
+.filters button { background: #ffffff0a; padding: .4rem .8rem; font-size: .88rem; }
+.filters button span { opacity: .7; margin-left: .2rem; }
+.filters button[aria-pressed=true] { background: #8E5BFF33; color: #fff; }
+.item-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .8rem; }
+.empty { padding: 2rem; border-radius: var(--radius-m); background: #ffffff06; text-align: center; }
+.tab.submit-page { width: auto; }
+.tab.submit-page form { margin-top: 1.4rem; }
+.lead { max-width: 46rem; }
+#tab-account { display: grid; gap: 1rem; }
+#tab-account[hidden] { display: none; }
+.inline-form .row { display: flex; gap: .6rem; flex-wrap: wrap; }
+.inline-form .row input { flex: 1 1 14rem; }
+.panel .check { margin-top: .4rem; }
+.panel.danger { box-shadow: inset 0 0 0 1px #FF9E7A44; }
+@media (max-width: 860px) { .welcome { grid-template-columns: 1fr; gap: 2rem; } }
+.artist-page [hidden], .submit-page [hidden] { display: none !important; }
+#tab-work .note { margin-top: 1.4rem; }
+.artist-page .status:empty { min-height: 0; margin: 0; }
+.panel > .button, .panel > a.button { margin-top: .9rem; }
+.panel .check + .button { margin-top: .9rem; }
+@media (max-width: 640px) {
+  .portal-tabs { display: grid; grid-template-columns: 1fr 1fr; }
+  .portal-head { flex-wrap: wrap; }
+  .portal-head .muted { font-size: .95rem; }
+}

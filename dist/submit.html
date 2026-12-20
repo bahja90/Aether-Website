@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f5f5fa"><meta name="description" content="Share your still or animated wallpaper with Aether Engine users on the Mac."><title>Submit your wallpaper — Aether Art</title><link rel="stylesheet" href="site.css?v=3"><link rel="icon" href="assets/aether-monogram.png"><meta name="theme-color" content="#0E0C24"><link rel="stylesheet" href="submit.css?v=7"><link rel="stylesheet" href="focus-picker.css?v=1"><meta property="og:type" content="website"><meta property="og:site_name" content="Aether Art"><meta property="og:title" content="Submit your wallpaper — Aether Art"><meta property="og:description" content="Share your still or animated wallpaper with Aether Engine users on the Mac."><meta property="og:url" content="https://aetherart.app/submit"><meta property="og:image" content="https://aetherart.app/assets/og-image.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Aether Engine: one scene spanning a MacBook, an iMac and a display. One scene. Every screen you own."><meta name="twitter:card" content="summary_large_image"></head><body>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f5f5fa"><meta name="description" content="Share your still or animated wallpaper with Aether Engine users on the Mac."><title>Submit your wallpaper — Aether Art</title><link rel="stylesheet" href="site.css?v=3"><link rel="icon" href="assets/aether-monogram.png"><meta name="theme-color" content="#0E0C24"><link rel="stylesheet" href="submit.css?v=8"><link rel="stylesheet" href="focus-picker.css?v=1"><meta property="og:type" content="website"><meta property="og:site_name" content="Aether Art"><meta property="og:title" content="Submit your wallpaper — Aether Art"><meta property="og:description" content="Share your still or animated wallpaper with Aether Engine users on the Mac."><meta property="og:url" content="https://aetherart.app/submit"><meta property="og:image" content="https://aetherart.app/assets/og-image.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Aether Engine: one scene spanning a MacBook, an iMac and a display. One scene. Every screen you own."><meta name="twitter:card" content="summary_large_image"></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar">
   <a class="mark" href="/" aria-label="Aether Engine home"><img src="assets/aether-monogram.png" alt="" width="28" height="28"><span>Aether Engine</span></a>
@@ -15,7 +15,13 @@
 </header>
 <main class="page submit-page" id="main"><h1>Share your art<br>with Aether.</h1>
 <p>Send a still or animated wallpaper, or a Scene with your own effects and clock. We review every submission by hand. When it is approved, it appears in Aether Engine for everyone, credited to you. There is no payment for submissions. Every submission is covered by the <a href="artist-agreement.html">Artist Agreement</a>.</p>
-<p class="aside">Already sent us art? <a href="artist.html">See its status and how it is doing</a>.</p>
+<div class="join" id="join">
+  <h2>Start with a free artist account</h2>
+  <p>Your account is where you send new work, follow every review, and see how many people download, keep and rate your wallpapers. No password: we email you a code.</p>
+  <div class="join-actions"><a class="button magnetic" href="artist.html#signup">Sign Up</a><a class="button ghost" href="artist.html#login">Log In</a></div>
+</div>
+<p class="aside" id="quick-link" hidden>Prefer not to make an account? <button type="button" class="link" id="quick-open">Use the quick form</button> while it is still open.</p>
+<div id="quick" hidden>
 <form id="submit-form" novalidate>
 <fieldset><legend>About you</legend>
 <label>Your name or artist name<input name="authorName" required minlength="2" maxlength="100" autocomplete="name"></label>
@@ -41,6 +47,8 @@
 <button class="button magnetic" id="send" type="submit">Send for review</button>
 </form>
 <div id="done" hidden><h2>Thank you!</h2><p id="done-text">Your wallpaper is waiting for review. We sent a confirmation to your email. You will hear from us when the review is done.</p><p><a href="submit.html">Send another wallpaper</a></p></div>
+</div>
+
 </main><footer class="foot">
   <a class="mark" href="/"><img src="assets/aether-monogram.png" alt="" width="22" height="22"><span>Aether Engine</span></a>
   <nav aria-label="Footer">
@@ -48,5 +56,5 @@
     <a href="artist-agreement.html">Artist Agreement</a><a href="content-terms.html">Content terms</a><a href="copyright.html">Copyright and reports</a><a href="brand.html">Our identity</a>
   </nav>
   <p>© 2026 Mohamed Babiker. Mac, MacBook Air, MacBook Pro, iMac, Studio Display and Pro Display XDR are trademarks of Apple Inc.</p>
-</footer><script src="submit.js?v=7" type="module"></script>
+</footer><script src="submit.js?v=8" type="module"></script><script src="submit-gate.js?v=1" type="module"></script>
 </body></html>

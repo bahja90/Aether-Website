@@ -33,3 +33,12 @@ progress::-moz-progress-bar { background: var(--ribbon); }
 .submit-page #send[disabled] { opacity: .55; cursor: progress; }
 #done { margin-top: 2.4rem; padding: 2rem; border-radius: var(--radius-l); background: #6EE7A814; box-shadow: inset 0 0 0 1px #6EE7A855; }
 #done h2 { margin-top: 0; }
+/* Accounts first (20 December 2026) */
+.join { margin-top: 2.4rem; padding: 2rem; border-radius: var(--radius-l); background: linear-gradient(135deg,#8E5BFF22,#E26BFF14); box-shadow: inset 0 0 0 1px #8E5BFF55; }
+.join h2 { margin: 0 0 .5rem; }
+.join p { max-width: 40rem; }
+.join-actions { display: flex; gap: .7rem; flex-wrap: wrap; margin-top: 1.2rem; }
+.button.ghost { background: transparent; box-shadow: inset 0 0 0 1px #ffffff33; color: #fff; }
+.link { background: none; border: 0; padding: 0; color: var(--peri); font: inherit; cursor: pointer; text-decoration: underline; }
+#quick .submit-page form, #quick form { margin-top: 1.6rem; }
+.submit-page [hidden] { display: none !important; }

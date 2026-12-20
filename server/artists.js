@@ -52,6 +52,28 @@ const putSetting=(env,key,value)=>env.DB.prepare("INSERT INTO settings(key,value
 
 /** Admin routes: GET admin/artists, POST admin/artists/email, PUT admin/settings/featured-artist. */
 export async function adminArtists(request,env,route){
+  // Artist accounts (20 Dec 2026): everyone who signed up, with Verify and Block.
+  if(route==='admin/accounts'&&request.method==='GET'){
+    const rows=(await env.DB.prepare(`SELECT a.id,a.email,a.name,a.bio,a.website,a.links,a.avatar,a.public_profile,a.status,a.verified,a.created_at,
+      COUNT(s.id) submitted,SUM(s.status='published') published,SUM(s.status='pending') pending,SUM(s.status='refused') refused
+      FROM artists a LEFT JOIN submissions s ON s.artist_id=a.id AND s.status!='uploading' GROUP BY a.id ORDER BY a.created_at DESC LIMIT 500`).all()).results;
+    return json({accounts:rows.map(r=>({id:r.id,email:r.email,name:r.name,bio:r.bio,website:r.website,links:JSON.parse(r.links||'[]'),
+      avatar:r.avatar?`/api/artists/${r.id}/avatar?v=${r.avatar}`:'',publicProfile:Boolean(r.public_profile),blocked:r.status==='blocked',verified:Boolean(r.verified),
+      createdAt:r.created_at,submitted:r.submitted||0,published:r.published||0,pending:r.pending||0,refused:r.refused||0}))});
+  }
+  const account=route.match(/^admin\/accounts\/([0-9a-f]{32})$/);
+  if(account&&request.method==='PATCH'){
+    const b=await body(request);
+    const row=await env.DB.prepare('SELECT id FROM artists WHERE id=?').bind(account[1]).first();
+    if(!row)return json({error:'Account not found'},404);
+    if(typeof b.verified==='boolean')await env.DB.prepare('UPDATE artists SET verified=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').bind(b.verified?1:0,row.id).run();
+    if(typeof b.blocked==='boolean'){
+      await env.DB.prepare('UPDATE artists SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').bind(b.blocked?'blocked':'active',row.id).run();
+      // A blocked artist is signed out everywhere.
+      if(b.blocked)await env.DB.prepare('DELETE FROM artist_sessions WHERE email=(SELECT email FROM artists WHERE id=?)').bind(row.id).run();
+    }
+    return json({updated:true});
+  }
   if(route==='admin/artists'&&request.method==='GET'){
     const [artists,featured,emailed]=await Promise.all([artistStats(env),setting(env,'featured_artist'),setting(env,'artists_emailed_at')]);
     return json({artists:artists.map(({email,...a})=>({...a,email})),featured:featured?.value||'',

@@ -8,7 +8,7 @@ import {artistStats,numbersEmail,featuredArtist,adminArtists} from '../server/ar
 const W1='11111111-1111-1111-1111-111111111111', W2='22222222-2222-2222-2222-222222222222';
 function db(){
   const sql=new DatabaseSync(':memory:');
-  for(const m of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0004-keeps.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql'])
+  for(const m of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0004-keeps.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql','0008-artist-accounts.sql'])
     sql.exec(readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8'));
   const wrap=statement=>({bind(...args){return {async first(){return statement.get(...args)||null;},async all(){return {results:statement.all(...args)};},async run(){const r=statement.run(...args);return {meta:{changes:r.changes}};}}},
     async all(){return {results:statement.all()};},async first(){return statement.get()||null;},async run(){const r=statement.run();return {meta:{changes:r.changes}};}});
@@ -64,4 +64,23 @@ test('featured artist: only an artist with published work, shown with their wall
   assert.deepEqual(await featuredArtist({DB},catalog.wallpapers),{artist:null});
   const email=()=>adminArtists(new Request('https://aetherart.app/api/admin/artists/email',{method:'POST'}),{DB},'admin/artists/email');
   assert.equal((await email()).status,409,'no email service, no sending');
+});
+
+test('artist accounts in the Observatory: listed with counts, verified, and blocked (which logs them out)',async()=>{
+  const DB=db();
+  DB.sql.prepare("INSERT INTO artists(id,email,name) VALUES(lower(hex(randomblob(16))),'nora@example.com','Nora')").run();
+  const id=DB.sql.prepare("SELECT id FROM artists").get().id;
+  publish(DB.sql,{name:'Nora',email:'nora@example.com',title:'Aurora',wallpaper:W1});
+  DB.sql.prepare('UPDATE submissions SET artist_id=?').run(id);
+  DB.sql.prepare("INSERT INTO artist_sessions(token_hash,email,expires_at) VALUES('h','nora@example.com',datetime('now','+1 day'))").run();
+  const call=(route,method='GET',payload)=>adminArtists(new Request('https://aetherart.app/api/'+route,{method,headers:{'Content-Type':'application/json'},body:payload?JSON.stringify(payload):undefined}),{DB},route);
+  let list=await (await call('admin/accounts')).json();
+  assert.equal(list.accounts.length,1);
+  assert.equal(list.accounts[0].published,1);assert.equal(list.accounts[0].verified,false);
+  assert.equal((await call(`admin/accounts/${id}`,'PATCH',{verified:true})).status,200);
+  assert.equal((await call(`admin/accounts/${id}`,'PATCH',{blocked:true})).status,200);
+  list=await (await call('admin/accounts')).json();
+  assert.equal(list.accounts[0].verified,true);assert.equal(list.accounts[0].blocked,true);
+  assert.equal(DB.sql.prepare('SELECT COUNT(*) n FROM artist_sessions').get().n,0,'blocked artists are logged out');
+  assert.equal((await call('admin/accounts/'+'0'.repeat(32),'PATCH',{verified:true})).status,404);
 });

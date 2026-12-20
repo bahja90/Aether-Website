@@ -3,7 +3,7 @@ import {sales} from './sales.js';
 import {json,hash,limited,body} from './util.js';
 import {publicSubmissions,adminSubmissions} from './submissions.js';
 import {adminArtists,featuredArtist} from './artists.js';
-import {artistPortal} from './artist-portal.js';
+import {artistPortal,artistAvatar} from './artist-portal.js';
 import {countDownload} from './downloads.js';
 export {json};
 // Cached custom domain first; the r2.dev development URL stays as a fallback.
@@ -38,7 +38,7 @@ export async function handle(request,env){
     if(route.startsWith('admin/')){
       try{await requireAdmin(request,env);}catch{return json({error:'Admin sign-in required'},403);}
       if(!env.DB)return json({error:'Database is not configured'},503);
-      if(route.startsWith('admin/artists')||route==='admin/settings/featured-artist'){
+      if(route.startsWith('admin/artists')||route.startsWith('admin/accounts')||route==='admin/settings/featured-artist'){
         if(request.method!=='GET'&&request.headers.get('origin')!==url.origin)return json({error:'Invalid origin'},403);
         return await adminArtists(request,env,route);
       }
@@ -80,6 +80,8 @@ export async function handle(request,env){
     if(!env.DB)return json({error:'Community service is not configured'},503);
     if(route==='submissions'||route.startsWith('submissions/'))return await publicSubmissions(request,env,route,url);
     if(route.startsWith('artist/'))return await artistPortal(request,env,route,url);
+    const avatar=route.match(/^artists\/([0-9a-f]{32})\/avatar$/);
+    if(avatar&&request.method==='GET')return await artistAvatar(env,avatar[1]);
     if(!await limited(request,env,'public'))return json({error:'Too many requests. Try again shortly.'},429);
     if(route==='ratings'&&request.method==='GET'){
       const [rows,keeps]=await Promise.all([

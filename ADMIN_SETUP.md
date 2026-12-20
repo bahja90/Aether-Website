@@ -37,3 +37,11 @@ See `docs/ADR-0001-author-submissions.md`. Production bindings: `SUBMISSIONS` �
 - **Take down** (Review › Live, or a tile in Library): removes the wallpaper from `catalog.json` (the previous catalog is backed up to `catalog-backups/` first), deletes artist files under `community/`, and optionally emails the artist the note you write. Aether's own wallpapers keep their files. The submission becomes `withdrawn` with its `published_at` kept, which the Observatory and the artist page show as "Taken down" / "Removed". No migration is needed.
 - **Test publish** (Review › Pending): runs every publishing step on the real buckets without changing `catalog.json` or the submission. Files go to `community-test/`, and `catalog-test.json` gets the live catalog plus that entry (no released app reads it). The "now live" email goes to `ADMIN_EMAIL` as a preview marked [Test]. "Delete test files" removes `community-test/` and `catalog-test.json`.
 - Emails are signed "Mohamed, Aether Engine" (`SIGNATURE` in `server/email.js`). The "now live" email shows the wallpaper's public preview; only https JPEGs on the catalog hosts are embedded.
+
+## Artist accounts — 20 December 2026
+
+- **Migration first:** apply `migrations/0008-artist-accounts.sql` to the production D1 (`aether-community`) before this deploys. It adds `artists` and `artist_codes`, an `artist_id` column on `submissions`, and creates an account for every email that has already sent art (with the name they used).
+- "Submit your art" (`submit.html`) now offers **Sign Up / Log In** only. Both email a 6-digit code plus a link; there is no password. Logged-in artists land on `artist.html`, with tabs My Work, Submit Art, Profile and Account.
+- Work sent from an account takes the name, email and website from the profile. Blocked accounts can't log in or send work.
+- **Observatory › Artists › Artist accounts:** list of accounts with counts; Verify adds a badge; Block logs the artist out everywhere. The switch "Keep the quick form open" is the D1 setting `open_form` (missing = on). Turn it off to retire the old form without an account; the page then shows only Sign Up / Log In.
+- Artists can ask for a published wallpaper to be removed; that emails `ADMIN_EMAIL` (the Artist Agreement promises removal within 14 days). Take it down from Review › Live.

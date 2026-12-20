@@ -2,6 +2,7 @@
 // Bindings: DB (D1), SUBMISSIONS (private R2 bucket), CATALOG (public R2 bucket aether-storage).
 import {json,hash,limited,body} from './util.js';
 import {sendEmail,templates} from './email.js';
+import {sessionArtist} from './artist-portal.js';
 
 // The categories artists choose from are the app's sidebar categories, in the app's order: Aether's
 // WallpaperCategory.browsingCategories with their browsingTitle (Sources/Aether/Models/Wallpaper.swift),
@@ -211,13 +212,28 @@ async function authorized(request,env,id){
   return row&&row.status==='uploading'&&row.upload_token_hash===await hash(token)?row:null;
 }
 
+// The old open form (name and email typed in) can be switched off in the Observatory; artists then
+// submit from their account. Settings row 'open_form'; missing means on.
+export const openFormOn=async env=>(await env.DB.prepare("SELECT value FROM settings WHERE key='open_form'").first())?.value!=='off';
+
 export async function publicSubmissions(request,env,route,url){
+  if(route==='submissions/status'&&request.method==='GET'){
+    const artist=await sessionArtist(request,env);
+    return json({open:Boolean(env.SUBMISSIONS),openForm:await openFormOn(env),signedIn:Boolean(artist),needsProfile:Boolean(artist&&!artist.name)});
+  }
   if(!env.SUBMISSIONS)return json({error:'Submissions are not open yet.'},503);
   if(!sameOrigin(request,url))return json({error:'Invalid origin'},403);
   if(!await limited(request,env,'submit',20))return json({error:'Too many requests. Try again in a minute.'},429);
   try{
     if(request.method==='POST'&&route==='submissions'){
-      const meta=validateMetadata(await body(request,8192));
+      const b=await body(request,8192), artist=await sessionArtist(request,env);
+      if(artist){
+        // From the artist's account: name, email and website come from their profile.
+        if(artist.status==='blocked')return json({error:'This account can’t send new work. Write to contact@aetherart.app if you think this is a mistake.'},403);
+        if(!artist.name)return json({error:'Add your artist name on your profile first.'},400);
+        Object.assign(b,{authorName:artist.name,authorEmail:artist.email,authorURL:artist.website||''});
+      }else if(!await openFormOn(env))return json({error:'Log in to your artist account to send work.'},401);
+      const meta=validateMetadata(b);
       const ipHash=await hash(`${env.RATE_LIMIT_SALT}:submitter:${request.headers.get('CF-Connecting-IP')||'unknown'}`);
       await cleanupAbandoned(env);
       const today=await env.DB.prepare("SELECT COUNT(*) n FROM submissions WHERE ip_hash=? AND created_at > datetime('now','-1 day')").bind(ipHash).first();
@@ -226,9 +242,9 @@ export async function publicSubmissions(request,env,route,url){
       if(open.n>=LIMITS.openSubmissions||open.bytes+meta.byte_count>LIMITS.stagingBytes)
         return json({error:'The review queue is full right now. Please try again in a few days.'},503);
       const id=crypto.randomUUID(), token=randomHex(32);
-      await env.DB.prepare(`INSERT INTO submissions(id,author_name,author_email,author_url,title,category,tags,description,ai_tools,kind,extension,content_type,byte_count,sha256,pixel_width,pixel_height,palette,upload_token_hash,rights_confirmed_at,ip_hash,focus_x,focus_y,agreement_version)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,meta.author_name,meta.author_email,meta.author_url,meta.title,meta.category,JSON.stringify(meta.tags),meta.description,meta.ai_tools,
-        meta.kind,meta.extension,meta.content_type,meta.byte_count,meta.sha256,meta.pixel_width,meta.pixel_height,JSON.stringify(meta.palette),await hash(token),now(),ipHash,meta.focus_x,meta.focus_y,AGREEMENT_VERSION).run();
+      await env.DB.prepare(`INSERT INTO submissions(id,author_name,author_email,author_url,title,category,tags,description,ai_tools,kind,extension,content_type,byte_count,sha256,pixel_width,pixel_height,palette,upload_token_hash,rights_confirmed_at,ip_hash,focus_x,focus_y,agreement_version,artist_id)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,meta.author_name,meta.author_email,meta.author_url,meta.title,meta.category,JSON.stringify(meta.tags),meta.description,meta.ai_tools,
+        meta.kind,meta.extension,meta.content_type,meta.byte_count,meta.sha256,meta.pixel_width,meta.pixel_height,JSON.stringify(meta.palette),await hash(token),now(),ipHash,meta.focus_x,meta.focus_y,AGREEMENT_VERSION,artist?.id||(await env.DB.prepare('SELECT id FROM artists WHERE email=?').bind(meta.author_email).first())?.id||'').run();
       const upload=await env.SUBMISSIONS.createMultipartUpload(uploadKey(id),{httpMetadata:{contentType:meta.content_type}});
       await env.DB.prepare('UPDATE submissions SET upload_id=? WHERE id=?').bind(upload.uploadId,id).run();
       return json({id,token,partSize:LIMITS.partSize,parts:partCount(meta.byte_count)},201);
@@ -526,6 +542,12 @@ export async function adminSubmissions(request,env,route,url){
       await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('publishing',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(b.value).run();
       return json({publishing:b.value,...(b.value==='on'?await publishApproved(env):{})});
     }
+    if(route==='admin/settings/open-form'&&request.method==='PUT'){
+      const b=await body(request);
+      if(!['on','off'].includes(b.value))return json({error:'Invalid value'},400);
+      await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('open_form',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(b.value).run();
+      return json({openForm:b.value});
+    }
     const focusRoute=route.match(/^admin\/catalog\/([A-Za-z0-9-]{1,80})\/focus$/);
     if(focusRoute&&request.method==='PUT'){
       const b=await body(request);
@@ -545,7 +567,7 @@ export async function adminSubmissions(request,env,route,url){
     }
     if(route==='admin/submissions'&&request.method==='GET'){
       const rows=await env.DB.prepare("SELECT * FROM submissions WHERE status!='uploading' ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, submitted_at DESC LIMIT 300").all();
-      return json({publishing:await publishingOn(env)?'on':'off',emailConfigured:Boolean(env.RESEND_API_KEY),
+      return json({publishing:await publishingOn(env)?'on':'off',openForm:await openFormOn(env)?'on':'off',emailConfigured:Boolean(env.RESEND_API_KEY),
         storageConnected:Boolean(env.SUBMISSIONS&&env.CATALOG),categories:CATEGORY_GROUPS,submissions:rows.results.map(publicRow)});
     }
     const m=route.match(/^admin\/submissions\/([0-9a-f-]{36})(?:\/(file|thumbnail|scene|clip|approve|refuse|test-publish))?$/);

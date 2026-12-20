@@ -387,7 +387,46 @@ let artists = null;
 async function loadArtists() {
   try { artists = await api('/api/admin/artists'); } catch (e) { artists = null; $('#artists-note').textContent = e.message; }
   renderArtists();
+  loadAccounts();
 }
+
+// ---------- Artist accounts ----------
+let accounts = null;
+async function loadAccounts() {
+  try {
+    const [a, s] = await Promise.all([api('/api/admin/accounts'), api('/api/admin/submissions')]);
+    accounts = a.accounts; $('#open-form').checked = s.openForm !== 'off'; $('#accounts-note').textContent = '';
+  } catch (e) { accounts = null; $('#accounts-note').textContent = e.message; }
+  renderAccounts();
+}
+function renderAccounts() {
+  if (!accounts) return;
+  $('#account-list').replaceChildren(...(accounts.length ? accounts.map((a) => {
+    const pic = el('span', { className: 'account-pic', textContent: a.avatar ? '' : (a.name || a.email).charAt(0).toUpperCase() });
+    if (a.avatar) pic.style.backgroundImage = `url("${a.avatar}")`;
+    const flags = [a.verified ? 'Verified' : '', a.blocked ? 'Blocked' : ''].filter(Boolean);
+    const verify = el('button', { type: 'button', textContent: a.verified ? 'Remove Badge' : 'Verify' });
+    verify.onclick = () => patchAccount(a, { verified: !a.verified }, a.verified ? `${a.name} is no longer verified` : `${a.name} is verified`);
+    const block = el('button', { type: 'button', className: a.blocked ? '' : 'ghost-danger', textContent: a.blocked ? 'Unblock' : 'Block…' });
+    block.onclick = () => { if (!a.blocked && !confirm(`Block ${a.name || a.email}? They are logged out and can’t send new work.`)) return; patchAccount(a, { blocked: !a.blocked }, a.blocked ? 'Unblocked' : 'Blocked'); };
+    return el('li', { className: a.blocked ? 'blocked' : '' },
+      el('div', { className: 'who' }, pic, el('strong', { textContent: a.name || 'No name yet' }), el('small', { textContent: a.email }),
+        ...flags.map((f) => el('span', { className: `pill ${f === 'Blocked' ? 'refused' : ''}`, textContent: f }))),
+      el('p', { className: 'totals', textContent: `${a.submitted} sent · ${a.published} live · ${a.pending} in review · ${a.refused} not accepted · joined ${new Date(a.createdAt.replace(' ', 'T') + 'Z').toLocaleDateString()}` }),
+      a.bio ? el('p', { className: 'bio', textContent: a.bio }) : null,
+      el('div', { className: 'account-actions' }, verify, block));
+  }) : [el('li', { className: 'empty-list', textContent: 'No artist accounts yet.' })]));
+}
+async function patchAccount(a, change, message) {
+  try { await api(`/api/admin/accounts/${a.id}`, 'PATCH', change); toast(message); } catch (e) { toast(e.message, true); }
+  loadAccounts();
+}
+$('#open-form').onchange = async (event) => {
+  const on = event.target.checked;
+  if (!on && !confirm('Close the quick form? From now on, artists must sign up or log in to send art.')) { event.target.checked = true; return; }
+  try { await api('/api/admin/settings/open-form', 'PUT', { value: on ? 'on' : 'off' }); toast(on ? 'The quick form is open' : 'The quick form is closed. Artists send art from their accounts.'); }
+  catch (e) { toast(e.message, true); event.target.checked = !on; }
+};
 function renderArtists() {
   if (!artists) return;
   const select = $('#featured-artist');

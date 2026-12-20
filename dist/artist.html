@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="See your wallpapers in Aether: what is in review, what is published, and how many people download, keep and rate each one."><title>Your art — Aether Art</title><link rel="stylesheet" href="site.css?v=3"><link rel="icon" href="assets/aether-monogram.png"><meta name="theme-color" content="#0E0C24"><meta name="robots" content="noindex"><link rel="stylesheet" href="artist.css?v=3"></head><body>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Sign up or log in to send your wallpapers to Aether and follow how they do."><title>Artists — Aether Art</title><link rel="stylesheet" href="site.css?v=3"><link rel="icon" href="assets/aether-monogram.png"><meta name="theme-color" content="#0E0C24"><meta name="robots" content="noindex"><link rel="stylesheet" href="submit.css?v=8"><link rel="stylesheet" href="focus-picker.css?v=1"><link rel="stylesheet" href="artist.css?v=4"></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar">
   <a class="mark" href="/" aria-label="Aether Engine home"><img src="assets/aether-monogram.png" alt="" width="28" height="28"><span>Aether Engine</span></a>
@@ -8,33 +8,170 @@
     <a href="/#displays">Multiple displays</a>
     <a href="/#scenes">Living Scenes</a>
     <a href="/#engine">The engine</a>
-    <a href="submit.html">For artists</a>
+    <a href="submit.html" aria-current="page">For artists</a>
     <a href="support.html">Support</a>
   </nav>
   <a class="button small" href="/#get">Get Aether</a>
 </header>
 <main class="page artist-page" id="main">
-<section id="signin" hidden>
-  <h1>Your art in Aether.</h1>
-  <p>See every wallpaper you sent us: what is in review, what is published, and how many people download, keep and rate each one. Enter the email address you submitted with and we'll send you a sign-in link. No password needed.</p>
-  <form id="signin-form" novalidate>
-    <label for="signin-email">Your email address</label>
-    <div class="signin-row"><input id="signin-email" name="email" type="email" required maxlength="254" autocomplete="email" inputmode="email"><button class="button" id="signin-send" type="submit">Send Sign-In Link</button></div>
-    <p class="status" id="signin-status" role="status" aria-live="polite"></p>
-  </form>
-  <p class="aside">Haven't sent anything yet? <a href="submit.html">Share your art</a>.</p>
-</section>
-<section id="loading" class="loading" aria-live="polite">Loading your art…</section>
-<section id="board" hidden>
-  <div class="board-head">
-    <div><h1 id="board-title">Your art</h1><p class="muted" id="board-email"></p></div>
-    <div class="board-actions"><a class="button small" href="submit.html">Submit More Art</a><button class="button small ghost" id="signout" type="button">Sign Out</button></div>
+<section id="loading" class="loading" aria-live="polite">Loading…</section>
+
+<section id="welcome" class="welcome" hidden>
+  <div class="welcome-copy">
+    <h1>Your art in Aether.</h1>
+    <p>Make a free artist account to send your wallpapers, follow every review, and see how many people download, keep and rate your work. No password: we email you a code each time you log in.</p>
+    <ul class="perks">
+      <li>Send stills, animated wallpapers and Scenes from your own page</li>
+      <li>See what is in review, accepted or not accepted, and why</li>
+      <li>Downloads, keeps and ratings for every published wallpaper</li>
+      <li>Your profile picture, bio and links, credited in Aether</li>
+    </ul>
   </div>
-  <dl class="totals" id="totals"></dl>
-  <p class="note">Downloads count everyone who downloaded your wallpaper in Aether Engine 0.64.10 or later (earlier versions only counted people who share anonymous usage). <strong>Kept</strong> means someone had it on their desktop for a full day; it only counts people who share anonymous usage, so the real number is higher. Ratings include everyone who rated.</p>
-  <h2>Your submissions</h2>
-  <ol class="items" id="items"></ol>
-  <p class="empty" id="empty" hidden>Nothing here yet. <a href="submit.html">Send your first wallpaper</a>.</p>
+  <div class="auth-card">
+    <div class="auth-tabs" role="tablist" aria-label="Sign up or log in">
+      <button type="button" role="tab" id="tab-signup" aria-selected="true" data-mode="signup">Sign Up</button>
+      <button type="button" role="tab" id="tab-login" aria-selected="false" data-mode="login">Log In</button>
+    </div>
+    <form id="email-form" novalidate>
+      <h2 id="auth-title">Create your artist account</h2>
+      <p class="muted" id="auth-help">Enter your email address and we’ll send you a 6-digit code.</p>
+      <label for="auth-email">Email address</label>
+      <input id="auth-email" name="email" type="email" required maxlength="254" autocomplete="email" inputmode="email">
+      <button class="button" id="auth-send" type="submit">Email Me a Code</button>
+      <p class="status" id="email-status" role="status" aria-live="polite"></p>
+      <p class="fine">By creating an account you agree to the <a href="artist-agreement.html">Artist Agreement</a> for anything you send, and our <a href="privacy.html">Privacy policy</a>.</p>
+    </form>
+    <form id="code-form" novalidate hidden>
+      <h2>Check your email</h2>
+      <p class="muted">We sent a 6-digit code to <strong id="code-email"></strong>. It works for 15 minutes. You can also click the link in the email.</p>
+      <label for="auth-code">Code</label>
+      <input id="auth-code" name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" class="code-input">
+      <button class="button" id="code-send" type="submit">Continue</button>
+      <p class="status" id="code-status" role="status" aria-live="polite"></p>
+      <p class="fine"><button type="button" class="link" id="code-back">Use a different email</button> · <button type="button" class="link" id="code-again">Send a new code</button></p>
+    </form>
+  </div>
+</section>
+
+<section id="onboarding" class="onboarding" hidden>
+  <h1>Welcome to Aether Art.</h1>
+  <p class="muted">Tell us how to credit you. This is the name people see next to your wallpapers in Aether. You can change all of it later.</p>
+  <form id="onboard-form" class="panel" novalidate>
+    <div class="avatar-row">
+      <div class="avatar big" id="onboard-avatar" aria-hidden="true"></div>
+      <div><label class="button small ghost file-button">Add a Profile Picture<input type="file" accept="image/png,image/jpeg,image/webp,image/heic" id="onboard-avatar-file" hidden></label>
+      <p class="fine">Optional. A square crop of it is used.</p></div>
+    </div>
+    <label for="onboard-name">Artist name</label>
+    <input id="onboard-name" required minlength="2" maxlength="100" autocomplete="nickname">
+    <label for="onboard-bio">A line about you <span class="optional">(optional)</span></label>
+    <textarea id="onboard-bio" maxlength="500" rows="3"></textarea>
+    <button class="button" type="submit" id="onboard-save">Go to My Page</button>
+    <p class="status" id="onboard-status" role="status" aria-live="polite"></p>
+  </form>
+</section>
+
+<section id="portal" hidden>
+  <div class="portal-head">
+    <div class="avatar" id="head-avatar" aria-hidden="true"></div>
+    <div class="who"><h1 id="head-name">Your art</h1><p class="muted" id="head-email"></p></div>
+    <button class="button small ghost" id="signout" type="button">Log Out</button>
+  </div>
+  <nav class="portal-tabs" role="tablist" aria-label="Your page">
+    <button type="button" role="tab" data-tab="work" aria-selected="true">My Work</button>
+    <button type="button" role="tab" data-tab="submit" aria-selected="false">Submit Art</button>
+    <button type="button" role="tab" data-tab="profile" aria-selected="false">Profile</button>
+    <button type="button" role="tab" data-tab="account" aria-selected="false">Account</button>
+  </nav>
+
+  <div class="tab" id="tab-work" role="tabpanel">
+    <dl class="totals" id="totals"></dl>
+    <div class="filters" id="filters" role="group" aria-label="Show"></div>
+    <ol class="items" id="items"></ol>
+    <div class="empty" id="empty" hidden><p>Nothing here yet.</p><button class="button small" type="button" data-go="submit">Send Your First Wallpaper</button></div>
+    <p class="note">Downloads count everyone who downloaded your wallpaper in Aether Engine 0.64.10 or later. <strong>Kept</strong> means someone had it on their desktop for a full day; it only counts people who share anonymous usage, so the real number is higher. Ratings include everyone who rated.</p>
+  </div>
+
+  <div class="tab submit-page" id="tab-submit" role="tabpanel" hidden>
+    <p class="muted lead">Send a still or animated wallpaper, or a Scene with your own effects and clock. We review every submission by hand and email you when it’s done. It’s credited to <strong class="credit-name"></strong>. Every submission is covered by the <a href="artist-agreement.html">Artist Agreement</a>.</p>
+    <form id="submit-form" novalidate>
+<fieldset><legend>Your wallpaper</legend>
+<label>Title<input name="title" required minlength="2" maxlength="100"></label>
+<label>Category<select name="category" required><option value="">Choose a category</option><option value="Abstract">Art &amp; Design</option><option value="Animal">Animals</option><option value="Anime">Anime &amp; Animation</option><option value="Girls">Characters</option><option value="Fantasy">Fantasy</option><option value="Game">Gaming</option><option value="Memes">Humor</option><option value="Television">Movies &amp; TV</option><option value="Music">Music</option><option value="Nature">Nature</option><option value="Sci-Fi">Sci-Fi &amp; Technology</option><option value="Sports">Sports</option><option value="Vehicle">Vehicles</option></select></label>
+<label>Tags <span class="optional">(up to 5, separated by commas)</span><input name="tags" maxlength="230" placeholder="e.g. Night, City, Neon"></label>
+<label>Description <span class="optional">(optional, only for the reviewer)</span><textarea name="description" maxlength="1000" rows="3"></textarea></label>
+<label>Made with AI tools?<select name="aiTools" required><option value="">Choose</option><option value="no">No, made without AI image or video tools</option><option value="yes">Yes, AI tools were used</option></select></label>
+<label class="drop" id="drop">File<input name="file" type="file" required accept=".png,.jpg,.jpeg,.heic,.webp,.mp4,.mov,.m4v,.aetherscene,image/png,image/jpeg,image/heic,image/webp,video/mp4,video/quicktime">
+<span>Choose or drop a file: PNG, JPEG, HEIC or WebP image, MP4/MOV video (H.264 or HEVC), or an Aether scene (.aetherscene from Studio, with your effects and clock). At least 3840 × 2160 (4K), up to 2 GB. Large files upload in parts and resume after short connection drops. <a href="scenes.html">How to make a scene</a></span></label>
+<div id="preview" class="preview" hidden><p id="file-info"></p>
+<div class="focus-step"><p class="focus-title">Mark the subject <span class="optional">(optional)</span></p>
+<p class="focus-help">Ultrawide and portrait screens show only part of your picture. Click or drag on the main subject so Aether keeps it in view. If you skip this, the centre is kept. On a keyboard, select the dot and use the arrow keys.</p>
+<div id="focus-picker" role="group" aria-label="Preview of your wallpaper with the subject marker"></div></div></div>
+</fieldset>
+<label class="check"><input name="rights" type="checkbox" required data-agreement="2026-12-11"> <span>I have read and agree to the <a href="artist-agreement.html" target="_blank">Artist Agreement</a>. I made this work, or hold all the rights needed to share it, and I understand that making it with an AI tool does not on its own give me those rights. It contains no one else’s work, characters, trademarks or real people without permission, and no sexual, violent or hateful content.</span></label>
+<div id="message" role="status" aria-live="polite"></div>
+<progress id="progress" max="100" value="0" hidden></progress>
+<button class="button magnetic" id="send" type="submit">Send for review</button>
+</form>
+    <div id="done" hidden><h2>Sent. Thank you!</h2><p id="done-text">Your wallpaper is waiting for review. It’s on My Work now, and we’ll email you when the review is done.</p><p><button class="button small" type="button" data-go="work">See My Work</button> <button class="button small ghost" type="button" id="again">Send Another</button></p></div>
+  </div>
+
+  <div class="tab" id="tab-profile" role="tabpanel" hidden>
+    <form id="profile-form" class="panel" novalidate>
+      <div class="avatar-row">
+        <div class="avatar big" id="profile-avatar" aria-hidden="true"></div>
+        <div class="avatar-actions"><label class="button small ghost file-button">Change Picture<input type="file" accept="image/png,image/jpeg,image/webp,image/heic" id="profile-avatar-file" hidden></label>
+        <button class="button small ghost" type="button" id="avatar-remove">Remove</button>
+        <p class="fine">JPEG, PNG, WebP or HEIC. We crop the middle to a square.</p></div>
+      </div>
+      <label for="p-name">Artist name</label>
+      <input id="p-name" required minlength="2" maxlength="100">
+      <p class="fine">Work in review takes the new name. Published wallpapers keep the name they went live with.</p>
+      <label for="p-bio">Bio <span class="optional">(up to 500 characters)</span></label>
+      <textarea id="p-bio" maxlength="500" rows="4"></textarea>
+      <label for="p-website">Website or portfolio <span class="optional">(optional)</span></label>
+      <input id="p-website" type="url" maxlength="200" placeholder="https://">
+      <label for="p-links">Social links <span class="optional">(one per line: Instagram, X, Behance, ArtStation, Dribbble, DeviantArt, YouTube, TikTok, Threads, Bluesky, Pixiv, Vimeo)</span></label>
+      <textarea id="p-links" rows="3" placeholder="https://www.instagram.com/yourname"></textarea>
+      <label class="check"><input type="checkbox" id="p-public"> <span>Show my picture, bio and links on my artist page in Aether</span></label>
+      <button class="button" type="submit" id="profile-save">Save Profile</button>
+      <p class="status" id="profile-status" role="status" aria-live="polite"></p>
+    </form>
+  </div>
+
+  <div class="tab" id="tab-account" role="tabpanel" hidden>
+    <div class="panel">
+      <h2>Email address</h2>
+      <p class="muted">You log in with <strong id="acct-email"></strong>. Review results also go there.</p>
+      <form id="email-change" class="inline-form" novalidate>
+        <label for="new-email">New email address</label>
+        <div class="row"><input id="new-email" type="email" maxlength="254" autocomplete="email"><button class="button small" type="submit">Send Code</button></div>
+      </form>
+      <form id="email-confirm" class="inline-form" novalidate hidden>
+        <label for="new-code">Code sent to <span id="new-email-shown"></span></label>
+        <div class="row"><input id="new-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" class="code-input"><button class="button small" type="submit">Change Email</button></div>
+      </form>
+      <p class="status" id="email-change-status" role="status" aria-live="polite"></p>
+    </div>
+    <div class="panel">
+      <h2>Emails from us</h2>
+      <label class="check"><input type="checkbox" id="notify-stats"> <span>Send me a monthly email with my numbers</span></label>
+      <p class="fine">Review results and important account emails always come.</p>
+      <p class="status" id="notify-status" role="status" aria-live="polite"></p>
+    </div>
+    <div class="panel">
+      <h2>Your data</h2>
+      <p class="muted">Download everything we hold about your account and your submissions as a file.</p>
+      <a class="button small ghost" href="/api/artist/export" download>Download My Data</a>
+    </div>
+    <div class="panel danger">
+      <h2>Close your account</h2>
+      <p class="muted">Work still in review is withdrawn and its files are deleted. We keep a record of each submission and the Artist Agreement it was sent under.</p>
+      <label class="check"><input type="checkbox" id="close-takedown"> <span>Also take my published wallpapers out of Aether</span></label>
+      <button class="button small ghost" type="button" id="close-account">Close My Account…</button>
+      <p class="status" id="close-status" role="status" aria-live="polite"></p>
+    </div>
+  </div>
 </section>
 </main><footer class="foot">
   <a class="mark" href="/"><img src="assets/aether-monogram.png" alt="" width="22" height="22"><span>Aether Engine</span></a>
@@ -43,5 +180,5 @@
     <a href="artist-agreement.html">Artist Agreement</a><a href="content-terms.html">Content terms</a><a href="copyright.html">Copyright and reports</a><a href="brand.html">Our identity</a>
   </nav>
   <p>© 2026 Mohamed Babiker. Mac, MacBook Air, MacBook Pro, iMac, Studio Display and Pro Display XDR are trademarks of Apple Inc.</p>
-</footer><script src="artist.js?v=3" type="module"></script>
+</footer><script src="artist.js?v=4" type="module"></script><script src="submit.js?v=8" type="module"></script>
 </body></html>

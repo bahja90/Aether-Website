@@ -28,7 +28,8 @@ function item(i){
   const picture=el('div',{class:'picture',role:'img','aria-label':i.title});
   // The wallpaper's colours show until (or if) its picture loads.
   const colours=`linear-gradient(135deg,#${hex(p.primary)||'2A2550'},#${hex(p.secondary)||'17143A'} 60%,#${hex(p.accent)||'8E5BFF'})`;
-  picture.style.backgroundImage=i.wallpaperID?`url("/api/catalog-thumbnail/${i.wallpaperID}"),${colours}`:colours;
+  const src=i.wallpaperID?`/api/catalog-thumbnail/${i.wallpaperID}`:i.preview?`/api/artist/submissions/${i.id}/thumbnail`:'';
+  picture.style.backgroundImage=src?`url("${src}"),${colours}`:colours;
   const when=i.status==='published'&&i.publishedAt?`Published ${date(i.publishedAt)}`:`Sent ${date(i.submittedAt)}`;
   const body=el('div',{},el('h3',{},i.title,el('span',{class:`pill ${i.status}`},i.statusLabel)),
     el('p',{class:'meta'},`${i.kind==='Animated'?'Animated':'Still'} · ${when}`));

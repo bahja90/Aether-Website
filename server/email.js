@@ -2,10 +2,13 @@
 // The API key is a Pages secret (RESEND_API_KEY). Without it, emails are skipped and the status says so.
 const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-export async function sendEmail(env,{to,subject,text}){
+export async function sendEmail(env,{to,subject,text,image}){
   if(!env.RESEND_API_KEY)return 'not_configured';
+  // An optional preview picture: only https images on our own catalog hosts.
+  const picture=typeof image==='string'&&/^https:\/\/(pub-[0-9a-f]+\.r2\.dev|cdn\.aetherart\.app)\/[^"'<>\s]+\.jpg$/.test(image)
+    ?`<p><img src="${escape(image)}" alt="" width="520" style="width:100%;max-width:520px;height:auto;border-radius:12px;display:block"></p>`:'';
   const html=`<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:15px;line-height:1.6;color:#1d1d29;max-width:560px">`
-    +text.split('\n\n').map(p=>`<p>${escape(p).replace(/\n/g,'<br>')}</p>`).join('')
+    +picture+text.split('\n\n').map(p=>`<p>${escape(p).replace(/\n/g,'<br>')}</p>`).join('')
     +`<p style="color:#777;font-size:12px">Aether Art · <a href="https://aetherart.app">aetherart.app</a></p></div>`;
   try{
     const r=await fetch('https://api.resend.com/emails',{method:'POST',signal:AbortSignal.timeout(10000),
@@ -16,42 +19,58 @@ export async function sendEmail(env,{to,subject,text}){
   }catch{return 'failed';}
 }
 
+// Signed by a person: artists like knowing a real person looks at their work.
+export const SIGNATURE='Mohamed, Aether Engine';
+
 export const templates={
-  received:s=>({subject:`We received “${s.title}”`,text:
+  received:s=>({subject:`Thanks, we’ve got “${s.title}”`,text:
 `Hi ${s.author_name},
 
-Thank you for sending “${s.title}” to Aether Art. Your submission is now waiting for review.
+“${s.title}” arrived safely and is now in our review queue. Every wallpaper is looked at by a person, usually within a few days, and we’ll email you as soon as it’s done.
 
-We review every wallpaper by hand. You will get another email from us when the review is done.
+You can follow it, or withdraw it while it’s in review, on your artist page: https://aetherart.app/artist.html
 
-Submission reference: ${s.id}
+Reference: ${s.id}
 
-Follow its status any time on your artist page: https://aetherart.app/artist.html
-
-The Aether team`}),
-  live:s=>({subject:`“${s.title}” is now live in Aether`,text:
+${SIGNATURE}`}),
+  live:s=>({subject:`“${s.title}” is live in Aether`,text:
 `Hi ${s.author_name},
 
-Good news: the review is done and your wallpaper “${s.title}” is now live in Aether Engine, credited to ${s.author_name}.
+Great news: “${s.title}” is approved and published, credited to ${s.author_name}. People will find it in the Community section of Aether Engine within a few hours, as their apps check for new wallpapers.
 
-People will see it in the Discover section the next time their app refreshes its catalog. Your artist page shows how many people download, keep and rate it: https://aetherart.app/artist.html
+Your artist page shows how many people download, keep and rate it: https://aetherart.app/artist.html
 
-Thank you for sharing your work.
+Thank you for sharing your work with Aether.
 
-The Aether team`}),
-  refused:(s,reason)=>({subject:`Review of “${s.title}”`,text:
+${SIGNATURE}`}),
+  refused:(s,reason)=>({subject:`About your submission “${s.title}”`,text:
 `Hi ${s.author_name},
 
-Thank you for sending “${s.title}” to Aether Art. After review, we are not able to publish it.
+Thank you for sending “${s.title}”. We can’t publish it this time. Here’s why:
 
-Reason from the reviewer:
 ${reason}
 
-Your uploaded file has been deleted from our storage. You are welcome to send a new version.
+We’ve deleted the file from our storage. If you can address this, you’re very welcome to send a new version: https://aetherart.app/submit.html
 
-The Aether team`}),
-  adminNotice:s=>({subject:`New wallpaper submission: ${s.title}`,text:
-`${s.author_name} sent “${s.title}” (${s.kind}, ${s.category}, ${s.pixel_width} × ${s.pixel_height}).
+${SIGNATURE}`}),
+  withdrawn:s=>({subject:`“${s.title}” has been withdrawn`,text:
+`Hi ${s.author_name},
 
-Review it in the Observatory: https://aetherart.app/admin/#submissions`})
+As you asked, we’ve withdrawn “${s.title}” from review and deleted the file. You can send it again any time: https://aetherart.app/submit.html
+
+${SIGNATURE}`}),
+  removed:(s,reason)=>({subject:`“${s.title}” has been removed from Aether`,text:
+`Hi ${s.author_name},
+
+“${s.title}” is no longer offered for new downloads in Aether.${reason?`
+
+${reason}`:''}
+
+People who already downloaded it may keep using it on their own Macs. If you have questions, just reply to this email.
+
+${SIGNATURE}`}),
+  adminNotice:s=>({subject:`New submission: “${s.title}” by ${s.author_name}`,text:
+`${s.kind} · ${s.category} · ${s.pixel_width} × ${s.pixel_height} · AI tools: ${s.ai_tools==='yes'?'yes':'no'}
+
+Review it: https://aetherart.app/admin/#review`})
 };

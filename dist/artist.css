@@ -42,3 +42,4 @@
 .withdraw { margin-top: .8rem; }
 .empty { color: var(--muted-dark); }
 @media (max-width: 640px) { .item { grid-template-columns: 1fr; } }
+.pill.removed, .pill.withdrawn { background: #ffffff14; color: #D7D5EE; }

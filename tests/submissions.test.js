@@ -25,6 +25,7 @@ class Bucket{
     const bytes=options.range?o.bytes.slice(options.range.offset,options.range.offset+options.range.length):o.bytes;
     return {size:o.bytes.length,httpMetadata:o.httpMetadata,body:new Response(bytes).body,async text(){return new TextDecoder().decode(bytes);},async arrayBuffer(){return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length);}};}
   async delete(keys){for(const k of [].concat(keys))this.objects.delete(k);}
+  async list({prefix='',cursor}={}){const keys=[...this.objects.keys()].filter(k=>k.startsWith(prefix)).sort();return {objects:keys.map(key=>({key})),truncated:false};}
   async createMultipartUpload(key,options={}){const uploadId='u'+Math.random();(this.uploads??=new Map()).set(uploadId,{key,parts:new Map(),httpMetadata:options.httpMetadata});return {uploadId,key};}
   resumeMultipartUpload(key,uploadId){const bucket=this,u=this.uploads?.get(uploadId);
     return {async uploadPart(n,body){const bytes=await bytesOf(body);u.parts.set(n,bytes);return {partNumber:n,etag:'e'+n};},
@@ -99,7 +100,7 @@ test('full flow: submit, email, approve while publishing is off, turn on, entry 
     const file=png(4096);const s=await submit(h,file);
     const done=await s.complete();assert.equal(done.status,200);assert.equal((await done.json()).email,true);
     assert.deepEqual(h.emails.map(e=>e.to[0]),['lina@example.com','contact@aetherart.app']);
-    assert.match(h.emails[0].subject,/We received “Quiet Harbour”/);
+    assert.match(h.emails[0].subject,/we’ve got “Quiet Harbour”/);
     assert.equal((await h.call(`submissions/${s.id}/complete`,'POST',{},{'X-Upload-Token':s.token})).status,403,'token is single-use');
 
     let list=await (await h.adminCall('admin/submissions')).json();
@@ -129,7 +130,7 @@ test('full flow: submit, email, approve while publishing is off, turn on, entry 
     assert.ok([...h.env.CATALOG.objects.keys()].some(k=>k.startsWith('catalog-backups/')),'previous catalog backed up');
     assert.equal(h.env.CATALOG.objects.get('catalog.json').httpMetadata.cacheControl,'public, max-age=60');
     assert.equal(h.env.SUBMISSIONS.objects.size,0,'staging emptied');
-    assert.match(h.emails[2].subject,/is now live in Aether/);assert.equal(h.emails[2].to[0],'lina@example.com');
+    assert.match(h.emails[2].subject,/is live in Aether/);assert.equal(h.emails[2].to[0],'lina@example.com');
     list=await (await h.adminCall('admin/submissions')).json();assert.equal(list.submissions[0].status,'published');assert.equal(list.submissions[0].wallpaperID,entry.id);
     assert.equal((await h.adminCall(`admin/submissions/${s.id}/thumbnail`)).status,200,'published preview served from public bucket');
 
@@ -385,5 +386,69 @@ test('focus point: the owner marks and clears an existing catalog wallpaper from
     c=await read();assert.equal('focusPoint' in c.wallpapers[0],false,'cleared');
     assert.equal((await h.call(`admin/catalog/${id}/focus`,'PUT',{focusPoint:null})).status,403,'admins only');
     assert.equal((await h.call(`admin/catalog/${id}/focus`,'PUT',{focusPoint:null},{'Cf-Access-Jwt-Assertion':'x',Origin:'https://evil.example'})).status,403);
+  }finally{globalThis.fetch=originalFetch;}
+});
+
+test('take down: the entry leaves the catalog, artist files are deleted, the artist is told, the submission reads as removed',async()=>{
+  const h=harness();await h.init();
+  try{
+    await h.adminCall('admin/settings/publishing','PUT',{value:'on'});
+    const s=await submit(h,png(4100));await s.complete();
+    await h.adminCall(`admin/submissions/${s.id}/approve`,'POST',{});
+    let catalog=JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());
+    const entry=catalog.wallpapers[1];const path=u=>new URL(u).pathname.slice(1);
+    assert.ok(h.env.CATALOG.objects.has(path(entry.remoteAsset.url)));
+    assert.equal((await h.adminCall('admin/catalog/NOPE-1/remove','POST',{})).status,404);
+    const r=await (await h.adminCall(`admin/catalog/${entry.id.toLowerCase()}/remove`,'POST',{reason:'We received a copyright report.',notify:true})).json();
+    assert.equal(r.removed,entry.id);assert.equal(r.submission,s.id);assert.equal(r.email,'sent');
+    catalog=JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());
+    assert.deepEqual(catalog.wallpapers.map(w=>w.id),[existing.id],'only the artist entry is gone');
+    assert.ok(!h.env.CATALOG.objects.has(path(entry.remoteAsset.url))&&!h.env.CATALOG.objects.has(path(entry.remoteAsset.thumbnailURL)),'artist files deleted');
+    assert.ok([...h.env.CATALOG.objects.keys()].filter(k=>k.startsWith('catalog-backups/')).length>=2,'catalog backed up before the change');
+    const mail=h.emails.at(-1);assert.match(mail.subject,/has been removed from Aether/);assert.ok(mail.text.includes('copyright report'));assert.equal(mail.to[0],'lina@example.com');
+    const row=(await (await h.adminCall('admin/submissions')).json()).submissions.find(x=>x.id===s.id);
+    assert.equal(row.status,'withdrawn');assert.equal(row.removed,true);assert.equal(row.refusalReason,'We received a copyright report.');
+    // Aether's own wallpaper: entry removed, its files kept, nobody emailed.
+    const before=h.emails.length;
+    const own=await (await h.adminCall(`admin/catalog/${existing.id}/remove`,'POST',{notify:true})).json();
+    assert.equal(own.submission,null);assert.equal(h.emails.length,before);
+    assert.equal(JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text()).wallpapers.length,0);
+  }finally{globalThis.fetch=originalFetch;}
+});
+
+test('test publish: real copies and a checked entry, but the live catalog, the submission and the artist are untouched',async()=>{
+  const h=harness();await h.init();
+  try{
+    const file=png(4200);const s=await submit(h,file);await s.complete();
+    const before=await (await h.env.CATALOG.get('catalog.json')).text(), sent=h.emails.length;
+    const r=await (await h.adminCall(`admin/submissions/${s.id}/test-publish`,'POST',{})).json();
+    assert.ok(r.checks.length>=4,JSON.stringify(r));assert.match(r.entry.remoteAsset.url,/\/community-test\//);assert.ok(validateEntry(r.entry));
+    const path=u=>new URL(u).pathname.slice(1);
+    assert.deepEqual(h.env.CATALOG.objects.get(path(r.entry.remoteAsset.url)).bytes,file);
+    assert.equal(await (await h.env.CATALOG.get('catalog.json')).text(),before,'live catalog unchanged');
+    const testCatalog=JSON.parse(await (await h.env.CATALOG.get('catalog-test.json')).text());
+    assert.equal(testCatalog.wallpapers.length,2);assert.equal(testCatalog.wallpapers[1].id,r.entry.id);
+    assert.equal(h.emails.length,sent+1);assert.equal(h.emails.at(-1).to[0],'contact@aetherart.app');assert.match(h.emails.at(-1).subject,/^\[Test\]/);
+    assert.ok(h.emails.at(-1).html.includes('<img src="https://pub-'),'preview picture in the email');
+    assert.equal((await (await h.adminCall('admin/submissions')).json()).submissions[0].status,'pending');
+    assert.ok(h.env.SUBMISSIONS.objects.size>0,'staged files kept for the real decision');
+    const cleared=await (await h.adminCall('admin/test-publish','DELETE')).json();
+    assert.equal(cleared.removed,2);assert.ok(!h.env.CATALOG.objects.has('catalog-test.json'));
+    assert.ok(![...h.env.CATALOG.objects.keys()].some(k=>k.startsWith('community-test/')));
+    assert.equal((await h.call(`admin/submissions/${s.id}/test-publish`,'POST',{})).status,403,'admin only');
+  }finally{globalThis.fetch=originalFetch;}
+});
+
+test('emails: new wording, the review link, and only our own pictures',async()=>{
+  const {templates,sendEmail}=await import('../server/email.js');
+  const row={id:'x',title:'T',author_name:'A',kind:'Static',category:'Nature',pixel_width:3840,pixel_height:2160,ai_tools:'no'};
+  assert.match(templates.adminNotice(row).text,/admin\/#review/);
+  assert.match(templates.live(row).text,/Community section/);
+  assert.doesNotMatch(templates.live(row).text,/Discover/);
+  const bodies=[];globalThis.fetch=async(u,init)=>{bodies.push(JSON.parse(init.body));return Response.json({});};
+  try{
+    await sendEmail({RESEND_API_KEY:'k'},{to:'a@b.co',subject:'s',text:'t',image:'https://evil.example/x.jpg'});
+    await sendEmail({RESEND_API_KEY:'k'},{to:'a@b.co',subject:'s',text:'t',image:'https://cdn.aetherart.app/community/x-1.jpg'});
+    assert.ok(!bodies[0].html.includes('<img'));assert.ok(bodies[1].html.includes('<img src="https://cdn.aetherart.app/community/x-1.jpg"'));
   }finally{globalThis.fetch=originalFetch;}
 });

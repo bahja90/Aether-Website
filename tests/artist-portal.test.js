@@ -114,6 +114,7 @@ test('only a pending submission of your own can be withdrawn, and its files are 
     assert.equal((await post(pending)).status,200);
     assert.equal(env.DB.sql.prepare('SELECT status FROM submissions WHERE id=?').get(pending).status,'withdrawn');
     assert.ok(deleted.some(k=>k.includes(pending)));
+    assert.match(sent.at(-1).subject,/“Waiting” has been withdrawn/);assert.equal(sent.at(-1).to[0],'lina@example.com');
     const out=await handle(req('artist/sign-out',{method:'POST',payload:{},cookie}),env);
     assert.match(out.headers.get('Set-Cookie'),/Max-Age=0/);
     assert.equal((await handle(req('artist/me',{cookie}),env)).status,401,'signed out');
@@ -130,5 +131,25 @@ test('downloads are counted anonymously, once per network, wallpaper and day',as
     assert.equal((await post('33333333-3333-3333-3333-333333333333','192.0.2.1')).status,400,'only published wallpapers');
     assert.equal(env.DB.sql.prepare('SELECT SUM(count) n FROM download_counts').get().n,2);
     assert.equal(env.DB.sql.prepare('SELECT count(*) n FROM clients').get().n,0,'no installation is recorded');
+  }finally{restore();}
+});
+
+test('the artist sees their own preview while in review, and a taken-down wallpaper reads as removed with the note',async()=>{
+  const {env,sent,restore}=setup();
+  try{
+    const pending=submission(env.DB.sql,{title:'Waiting',status:'pending'});
+    const other=submission(env.DB.sql,{email:'omar@example.com',name:'Omar',title:'Tide',status:'pending'});
+    const gone=submission(env.DB.sql,{title:'Gone',status:'published',wallpaper:W1});
+    env.DB.sql.prepare("UPDATE submissions SET status='withdrawn',refusal_reason='Copyright report.' WHERE id=?").run(gone);
+    const jpeg=new Uint8Array([0xFF,0xD8,0xFF,0xE0,1,2,3]);
+    env.SUBMISSIONS.get=async key=>key.includes(pending)||key.includes(other)?{body:new Response(jpeg).body}:null;
+    const {cookie}=await signIn(env,sent);
+    const me=await (await handle(req('artist/me',{cookie}),env)).json();
+    assert.equal(me.items.find(i=>i.title==='Waiting').preview,true);
+    const removed=me.items.find(i=>i.title==='Gone');assert.equal(removed.status,'removed');assert.equal(removed.statusLabel,'Removed');assert.equal(removed.reason,'Copyright report.');
+    const mine=await handle(req(`artist/submissions/${pending}/thumbnail`,{cookie}),env);
+    assert.equal(mine.status,200);assert.equal(mine.headers.get('content-type'),'image/jpeg');
+    assert.equal((await handle(req(`artist/submissions/${other}/thumbnail`,{cookie}),env)).status,404,"never another artist's file");
+    assert.equal((await handle(req(`artist/submissions/${pending}/thumbnail`),env)).status,401);
   }finally{restore();}
 });

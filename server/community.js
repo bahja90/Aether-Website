@@ -42,7 +42,7 @@ export async function handle(request,env){
         if(request.method!=='GET'&&request.headers.get('origin')!==url.origin)return json({error:'Invalid origin'},403);
         return await adminArtists(request,env,route);
       }
-      if(route.startsWith('admin/submissions')||route.startsWith('admin/settings')||route.startsWith('admin/catalog/'))return await adminSubmissions(request,env,route,url);
+      if(route.startsWith('admin/submissions')||route.startsWith('admin/settings')||route.startsWith('admin/catalog/')||route==='admin/test-publish')return await adminSubmissions(request,env,route,url);
       if(request.method==='GET'&&route==='admin/overview'){
         const wallpapers=await catalog();
         const [ratings,downloads,reports,activity,retention,purchases,keeps]=await Promise.all([

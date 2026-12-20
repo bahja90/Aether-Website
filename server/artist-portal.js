@@ -2,7 +2,7 @@
 // and see every submission, its status, and how each published wallpaper is doing. No passwords
 // and no accounts; the email they submitted with is the key. Tokens are kept only as hashes.
 import {json,hash,limited,body} from './util.js';
-import {sendEmail} from './email.js';
+import {sendEmail,templates,SIGNATURE} from './email.js';
 import {fileKey,thumbKey,sceneKey} from './submissions.js';
 import {downloadTotals,weeklyDownloads} from './downloads.js';
 
@@ -14,13 +14,13 @@ const validEmail=e=>typeof e==='string'&&e.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@
 export const signInEmail=(name,link)=>({subject:'Your sign-in link for Aether Art',text:
 `Hi ${name},
 
-Here is your link to see your wallpapers in Aether: what is in review, what is published, and how many people download, keep and rate each one.
+Here’s your sign-in link for your artist page, where you can see every wallpaper you’ve sent and how each one is doing:
 
 ${link}
 
-The link works once, within ${LINK_MINUTES} minutes. If you didn't ask for it, you can ignore this email.
+It works once, within ${LINK_MINUTES} minutes. If you didn’t ask for it, you can ignore this email.
 
-The Aether team`});
+${SIGNATURE}`});
 
 function cookieToken(request){
   const match=(request.headers.get('Cookie')||'').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})`));
@@ -50,11 +50,14 @@ export async function artistOverview(env,email){
   ]);
   const k=new Map(keeps.results.map(r=>[r.id,r.count])), r=new Map(ratings.results.map(x=>[x.id,x]));
   const status={pending:'In review',approved:'Approved',published:'Published',refused:'Not accepted',withdrawn:'Withdrawn'};
+  // A published wallpaper that was taken down is stored as withdrawn with its published date kept.
+  const removed=s=>s.status==='withdrawn'&&Boolean(s.published_at);
   const items=subs.map(s=>{
     let palette={};try{palette=JSON.parse(s.palette);}catch{}
-    const item={id:s.id,title:s.title,kind:s.kind,status:s.status,statusLabel:status[s.status]||s.status,palette,
+    const item={id:s.id,title:s.title,kind:s.kind,status:removed(s)?'removed':s.status,statusLabel:removed(s)?'Removed':status[s.status]||s.status,palette,
+      preview:['pending','approved'].includes(s.status),
       submittedAt:s.submitted_at||s.created_at,decidedAt:s.decided_at,publishedAt:s.published_at,
-      reason:s.status==='refused'?s.refusal_reason:'',canWithdraw:s.status==='pending'};
+      reason:s.status==='refused'||removed(s)?s.refusal_reason:'',canWithdraw:s.status==='pending'};
     if(s.status==='published'&&s.wallpaper_id){
       const id=s.wallpaper_id.toLowerCase(), d=downloads.get(id)||{total:0,recent:0}, rating=r.get(id);
       Object.assign(item,{wallpaperID:id,downloads:d.total,downloads30:d.recent,keeps:k.get(id)||0,
@@ -116,12 +119,21 @@ export async function artistPortal(request,env,route,url){
   if(route==='artist/me'&&request.method==='GET')return json(await artistOverview(env,email));
   const withdraw=route.match(/^artist\/submissions\/([0-9a-f-]{36})\/withdraw$/);
   if(withdraw&&request.method==='POST'){
-    const row=await env.DB.prepare('SELECT id,status FROM submissions WHERE id=? AND lower(author_email)=?').bind(withdraw[1],email).first();
+    const row=await env.DB.prepare('SELECT id,status,title,author_name,author_email FROM submissions WHERE id=? AND lower(author_email)=?').bind(withdraw[1],email).first();
     if(!row)return json({error:'Not found'},404);
     if(row.status!=='pending')return json({error:'Only a submission that is still in review can be withdrawn.'},409);
     await env.SUBMISSIONS?.delete([fileKey(row.id),thumbKey(row.id),sceneKey(row.id)]);
     await env.DB.prepare("UPDATE submissions SET status='withdrawn',decided_at=? WHERE id=? AND status='pending'").bind(new Date().toISOString(),row.id).run();
+    await sendEmail(env,{to:row.author_email,...templates.withdrawn(row)});
     return json({status:'withdrawn'});
+  }
+  // The artist's own preview while their work is in review (published work uses the public preview).
+  const preview=route.match(/^artist\/submissions\/([0-9a-f-]{36})\/thumbnail$/);
+  if(preview&&request.method==='GET'){
+    const row=await env.DB.prepare("SELECT id FROM submissions WHERE id=? AND lower(author_email)=? AND status IN ('pending','approved')").bind(preview[1],email).first();
+    const object=row?await env.SUBMISSIONS?.get(thumbKey(row.id)):null;
+    if(!object)return json({error:'Not found'},404);
+    return new Response(object.body,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, max-age=300','X-Content-Type-Options':'nosniff'}});
   }
   return json({error:'Not found'},404);
 }

@@ -291,8 +291,8 @@ export async function publicSubmissions(request,env,route,url){
 // ---------- Publishing ----------
 const slug=v=>v.normalize('NFKD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,48)||'wallpaper';
 
-export function catalogEntry(row,wallpaperID,variantID,base=ASSET_BASE,scene=null){
-  const stem=`community/${slug(row.title)}-${wallpaperID.slice(0,8).toLowerCase()}`;
+export function catalogEntry(row,wallpaperID,variantID,base=ASSET_BASE,scene=null,folder='community'){
+  const stem=`${folder}/${slug(row.title)}-${wallpaperID.slice(0,8).toLowerCase()}`;
   // A scene publishes its picture or video as a normal asset, plus its settings under `scene`.
   const media=scene?scene.media:{extension:row.extension,sha256:row.sha256,length:row.byte_count};
   const entry={id:wallpaperID,title:row.title,collection:'Community',category:row.category,kind:row.kind,
@@ -388,7 +388,7 @@ export async function publishApproved(env){
   if(!done.length)return {published:0,remaining:rows.length,error:'The catalog is full (1,000 wallpapers).'};
   await writeCatalog(env,text,catalog);
   for(const {row,entry} of done){
-    const sent=await sendEmail(env,{to:row.author_email,...templates.live(row)});
+    const sent=await sendEmail(env,{to:row.author_email,...templates.live(row),image:entry.remoteAsset.thumbnailURL});
     await env.DB.prepare("UPDATE submissions SET status='published',published_at=?,wallpaper_id=?,public_url=?,decision_email=? WHERE id=?")
       .bind(now(),entry.id,entry.remoteAsset.url,sent,row.id).run();
     await env.SUBMISSIONS.delete([fileKey(row.id),thumbKey(row.id),sceneKey(row.id)]);
@@ -397,12 +397,80 @@ export async function publishApproved(env){
   return {published:done.length,remaining:left.n};
 }
 
+// ---------- Taking a wallpaper down ----------
+// Removes one wallpaper from catalog.json (the old catalog is backed up first), so no app offers it
+// for new downloads. Artist files under community/ are deleted too; Aether's own files are kept.
+// A linked submission becomes 'withdrawn' with its published date kept, which reads as "Removed".
+export async function removeFromCatalog(env,wallpaperID,{reason='',notify=false}={}){
+  const {text,catalog}=await readCatalog(env);
+  const id=String(wallpaperID).toLowerCase();
+  const entry=catalog.wallpapers.find(w=>typeof w.id==='string'&&w.id.toLowerCase()===id);
+  if(!entry)return null;
+  catalog.wallpapers=catalog.wallpapers.filter(w=>w!==entry);
+  await writeCatalog(env,text,catalog);
+  const path=u=>{try{return new URL(u).pathname.slice(1);}catch{return '';}};
+  const files=[path(entry.remoteAsset?.url||''),path(entry.remoteAsset?.thumbnailURL||'')].filter(k=>k.startsWith('community/'));
+  if(files.length)await env.CATALOG.delete(files);
+  const row=await env.DB.prepare("SELECT * FROM submissions WHERE lower(wallpaper_id)=? AND status='published'").bind(id).first();
+  let email='';
+  if(row){
+    if(notify)email=await sendEmail(env,{to:row.author_email,...templates.removed(row,reason)});
+    await env.DB.prepare("UPDATE submissions SET status='withdrawn',refusal_reason=?,decided_at=?,decision_email=? WHERE id=?").bind(reason,now(),email||row.decision_email,row.id).run();
+  }
+  return {removed:entry.id,title:entry.title,submission:row?.id||null,email:email||null};
+}
+
+// ---------- Test publish ----------
+// Runs every step of publishing on the real buckets without touching catalog.json: the files are
+// copied to community-test/, the entry is checked with the app's rules, and catalog-test.json gets the
+// live catalog plus this entry (no released app reads it). The submission stays as it is, and the
+// "now live" email goes to the owner as a preview instead of to the artist.
+export const TEST_FOLDER='community-test', TEST_CATALOG_KEY='catalog-test.json';
+export async function testPublish(env,row){
+  const {catalog}=await readCatalog(env);
+  const scene=row.extension==='aetherscene'?await storedScene(env,row.id):null;
+  if(row.extension==='aetherscene'&&!scene)fail('This scene is missing its checked settings.');
+  const entry=catalogEntry(row,crypto.randomUUID().toUpperCase(),crypto.randomUUID().toUpperCase(),ASSET_BASE,scene,TEST_FOLDER);
+  const checks=[];
+  if(!validateEntry(entry))fail('The catalog entry did not pass the app’s catalog check.');
+  checks.push('Catalog entry passes the app’s check');
+  const path=u=>new URL(u).pathname.slice(1);
+  if(scene){
+    const part=await env.SUBMISSIONS.get(fileKey(row.id),{range:{offset:scene.media.offset,length:scene.media.length}});
+    if(!part)fail('The staged file is missing.');
+    await env.CATALOG.put(path(entry.remoteAsset.url),part.body,{sha256:scene.media.sha256,httpMetadata:{contentType:scene.media.contentType}});
+  }else await copyObject(env.SUBMISSIONS,fileKey(row.id),env.CATALOG,path(entry.remoteAsset.url),{sha256:row.sha256});
+  checks.push('Original copied to public storage and its fingerprint matched');
+  await copyObject(env.SUBMISSIONS,thumbKey(row.id),env.CATALOG,path(entry.remoteAsset.thumbnailURL));
+  const copied=await env.CATALOG.get(path(entry.remoteAsset.url),{range:{offset:0,length:16}});
+  if(!copied||copied.size!==entry.remoteAsset.byteCount)fail('The copied file has the wrong size.');
+  checks.push('Preview copied, file size confirmed');
+  await env.CATALOG.put(TEST_CATALOG_KEY,JSON.stringify({...catalog,wallpapers:catalog.wallpapers.concat(entry)},null,1),{httpMetadata:{contentType:'application/json',cacheControl:'no-store'}});
+  checks.push('catalog-test.json written with the live catalog plus this wallpaper');
+  let email=null;
+  if(env.ADMIN_EMAIL){
+    const live=templates.live(row);
+    email=await sendEmail(env,{to:env.ADMIN_EMAIL,subject:`[Test] ${live.subject}`,text:`This is a preview of the email ${row.author_name} would get. The wallpaper was not published.\n\n${live.text}`,image:entry.remoteAsset.thumbnailURL});
+    checks.push(email==='sent'?'Preview of the “now live” email sent to you':`Preview email not sent (${email})`);
+  }
+  return {entry,checks,email,catalogURL:`https://cdn.aetherart.app/${TEST_CATALOG_KEY}`};
+}
+// Deletes every test-published file and catalog-test.json.
+export async function clearTestPublish(env){
+  let removed=0,cursor;
+  do{const page=await env.CATALOG.list({prefix:`${TEST_FOLDER}/`,cursor});
+    const keys=page.objects.map(o=>o.key);if(keys.length){await env.CATALOG.delete(keys);removed+=keys.length;}
+    cursor=page.truncated?page.cursor:undefined;}while(cursor);
+  await env.CATALOG.delete(TEST_CATALOG_KEY);
+  return {removed};
+}
+
 const publishingOn=async env=>(await env.DB.prepare("SELECT value FROM settings WHERE key='publishing'").first())?.value==='on';
 const publicRow=r=>({id:r.id,status:r.status,authorName:r.author_name,authorEmail:r.author_email,authorURL:r.author_url,title:r.title,
   category:r.category,tags:JSON.parse(r.tags),description:r.description,aiTools:r.ai_tools,rightsConfirmedAt:r.rights_confirmed_at,agreementVersion:r.agreement_version,kind:r.kind,extension:r.extension,byteCount:r.byte_count,
   pixelWidth:r.pixel_width,pixelHeight:r.pixel_height,refusalReason:r.refusal_reason,wallpaperID:r.wallpaper_id,
   focusPoint:r.focus_x!=null&&r.focus_y!=null?{x:r.focus_x,y:r.focus_y}:null,
-  receivedEmail:r.received_email,decisionEmail:r.decision_email,submittedAt:r.submitted_at,decidedAt:r.decided_at,publishedAt:r.published_at});
+  removed:r.status==='withdrawn'&&Boolean(r.published_at),receivedEmail:r.received_email,decisionEmail:r.decision_email,submittedAt:r.submitted_at,decidedAt:r.decided_at,publishedAt:r.published_at});
 
 function rangeOf(request,size){
   const m=(request.headers.get('range')||'').match(/^bytes=(\d*)-(\d*)$/);
@@ -464,6 +532,13 @@ export async function adminSubmissions(request,env,route,url){
       const result=await setCatalogFocus(env,focusRoute[1],b.focusPoint);
       return result?json(result):json({error:'This wallpaper is not in the catalog.'},404);
     }
+    const removeRoute=route.match(/^admin\/catalog\/([A-Za-z0-9-]{1,80})\/remove$/);
+    if(removeRoute&&request.method==='POST'){
+      const b=await body(request,16384), reason=typeof b.reason==='string'?b.reason.trim().slice(0,2000):'';
+      const result=await removeFromCatalog(env,removeRoute[1],{reason,notify:b.notify===true});
+      return result?json(result):json({error:'This wallpaper is not in the catalog.'},404);
+    }
+    if(route==='admin/test-publish'&&request.method==='DELETE')return json(await clearTestPublish(env));
     if(route==='admin/submissions/publish'&&request.method==='POST'){
       if(!await publishingOn(env))return json({error:'Publishing is switched off.'},409);
       return json(await publishApproved(env));
@@ -473,7 +548,7 @@ export async function adminSubmissions(request,env,route,url){
       return json({publishing:await publishingOn(env)?'on':'off',emailConfigured:Boolean(env.RESEND_API_KEY),
         storageConnected:Boolean(env.SUBMISSIONS&&env.CATALOG),categories:CATEGORY_GROUPS,submissions:rows.results.map(publicRow)});
     }
-    const m=route.match(/^admin\/submissions\/([0-9a-f-]{36})(?:\/(file|thumbnail|scene|clip|approve|refuse))?$/);
+    const m=route.match(/^admin\/submissions\/([0-9a-f-]{36})(?:\/(file|thumbnail|scene|clip|approve|refuse|test-publish))?$/);
     if(!m)return json({error:'Not found'},404);
     const [,id,action]=m;
     const row=await env.DB.prepare('SELECT * FROM submissions WHERE id=?').bind(id).first();
@@ -493,6 +568,10 @@ export async function adminSubmissions(request,env,route,url){
     if(request.method==='GET'&&(action==='file'||action==='thumbnail')){
       if(row.status==='refused')return json({error:'The file was deleted after refusal.'},410);
       return await media(request,env,row,action);
+    }
+    if(request.method==='POST'&&action==='test-publish'){
+      if(!['pending','approved'].includes(row.status))return json({error:'Only a submission still under review can be test-published.'},409);
+      return json(await testPublish(env,row));
     }
     if(row.status!=='pending')return json({error:'This submission has already been reviewed.'},409);
     if(request.method==='PATCH'&&!action){

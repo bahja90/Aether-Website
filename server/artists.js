@@ -3,6 +3,7 @@
 // Downloads come from the anonymous counter (everyone, 0.64.10+) or, if larger, from installations
 // that share usage; keeps only from installations that share usage.
 import {json,body} from './util.js';
+import {SIGNATURE} from './email.js';
 import {sendEmail} from './email.js';
 import {downloadTotals} from './downloads.js';
 
@@ -43,7 +44,7 @@ See all your numbers, ratings and the status of every submission any time: https
 
 Thank you for sharing your art.
 
-The Aether team`};
+${SIGNATURE}`};
 }
 
 const setting=async(env,key)=>(await env.DB.prepare('SELECT value,updated_at FROM settings WHERE key=?').bind(key).first());

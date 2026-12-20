@@ -7,7 +7,7 @@
 <title>Aether Observatory</title>
 <link rel="icon" href="/assets/aether-monogram.png">
 <link rel="preload" href="/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/admin/admin.css?v=10"><link rel="stylesheet" href="/focus-picker.css?v=1">
+<link rel="stylesheet" href="/admin/admin.css?v=11"><link rel="stylesheet" href="/focus-picker.css?v=1">
 </head>
 <body>
 <header class="command">
@@ -61,7 +61,7 @@
           <button role="tab" data-status="pending" aria-selected="true">Pending</button>
           <button role="tab" data-status="approved">Waiting</button>
           <button role="tab" data-status="published">Live</button>
-          <button role="tab" data-status="refused">Refused</button>
+          <button role="tab" data-status="refused" title="Refused, withdrawn and taken down">Closed</button>
         </div>
         <ol id="queue-list"></ol>
         <p class="keys">J / K move · A approve · R refuse</p>
@@ -99,7 +99,11 @@
         <div class="decision" id="decision">
           <button type="button" class="refuse" id="refuse">Refuse <kbd>R</kbd></button>
           <button type="button" class="save" id="save">Save</button>
+          <button type="button" class="save" id="test-publish" title="Check every publishing step on the real storage without showing it in the app">Test publish</button>
           <button type="button" class="approve" id="approve">Approve <kbd>A</kbd></button>
+        </div>
+        <div class="decision live-actions" id="live-actions" hidden>
+          <button type="button" class="refuse" id="takedown">Take down…</button>
         </div>
       </form>
     </div>
@@ -191,7 +195,27 @@
     <div class="dialog-actions"><button type="button" id="focus-cancel">Cancel</button><button id="focus-save" class="approve" type="submit">Save</button></div>
   </form>
 </dialog>
+<dialog id="takedown-dialog">
+  <form method="dialog" id="takedown-form">
+    <h3>Take down “<span id="takedown-title"></span>”?</h3>
+    <p>It leaves the live catalog straight away, so no one can download it any more. Apps that already have it keep their copy. The previous catalog is backed up first.</p>
+    <label for="takedown-reason">Note for the artist <span class="optional">(optional)</span></label>
+    <textarea id="takedown-reason" maxlength="2000" rows="4" placeholder="For example: We received a copyright report about this work."></textarea>
+    <label class="check"><input type="checkbox" id="takedown-notify" checked> Email the artist</label>
+    <p id="takedown-error" class="dialog-error" role="alert"></p>
+    <div class="dialog-actions"><button type="button" id="takedown-cancel">Cancel</button><button id="takedown-send" class="refuse" type="submit">Take down</button></div>
+  </form>
+</dialog>
+<dialog id="test-dialog">
+  <form method="dialog">
+    <h3>Test publish of “<span id="test-title"></span>”</h3>
+    <p>Every publishing step ran on the real storage, but the wallpaper is <strong>not</strong> in the app's catalog and the artist was not emailed.</p>
+    <ul class="checks" id="test-checks"></ul>
+    <p class="hint" id="test-links"></p>
+    <div class="dialog-actions"><button type="button" id="test-clear">Delete test files</button><button value="close" class="approve">Done</button></div>
+  </form>
+</dialog>
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/admin/admin.js?v=12" defer></script>
+<script src="/admin/admin.js?v=13" defer></script>
 </body>
 </html>

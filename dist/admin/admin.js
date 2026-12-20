@@ -121,13 +121,13 @@ function renderStatus() {
 
 // ---------- Review ----------
 const quality = (s) => { const long = Math.max(s.pixelWidth, s.pixelHeight); return long >= 7680 ? '8K' : long >= 5120 ? '5K+' : long >= 3840 ? '4K' : 'below 4K'; };
-const inQueue = () => (subs?.submissions || []).filter((s) => s.status === queueStatus);
+const inQueue = () => (subs?.submissions || []).filter((s) => queueStatus === 'refused' ? ['refused', 'withdrawn'].includes(s.status) : s.status === queueStatus);
 function renderQueue() {
   for (const b of $$('.queue-tabs button')) b.setAttribute('aria-selected', String(b.dataset.status === queueStatus));
   const list = inQueue();
   if (!list.some((s) => s.id === currentId)) currentId = list[0]?.id || null;
   $('#queue-list').replaceChildren(...(list.length ? list.map((s) => el('li', {}, el('button', { type: 'button', dataset: { id: s.id }, ariaCurrent: String(s.id === currentId), onclick: () => select(s.id) },
-    s.status === 'refused' ? el('span') : el('img', { src: `/api/admin/submissions/${s.id}/thumbnail`, alt: '', loading: 'lazy' }),
+    ['refused', 'withdrawn'].includes(s.status) ? el('span') : el('img', { src: `/api/admin/submissions/${s.id}/thumbnail`, alt: '', loading: 'lazy' }),
     el('span', {}, el('strong', { textContent: s.title }), el('small', { textContent: `${s.authorName} · ${quality(s)}` }))))) :
     [el('li', { className: 'empty-list', textContent: queueStatus === 'pending' ? 'No submissions waiting.' : 'Nothing here yet.' })]));
   renderStage();
@@ -139,12 +139,13 @@ function renderStage() {
   const s = (subs?.submissions || []).find((x) => x.id === currentId);
   const screen = $('#screen'), form = $('#inspector');
   form.hidden = !s;
-  $('#open-original').hidden = !s || s.status === 'refused';
-  if (!s) { screen.replaceChildren(el('p', { className: 'empty', textContent: queueStatus === 'pending' ? 'Nothing waiting for review. New submissions appear here.' : 'Choose a wallpaper from the list.' })); return; }
+  $('#open-original').hidden = !s || ['refused', 'withdrawn'].includes(s.status);
+  if (!s) { $('#live-actions').hidden = true; screen.replaceChildren(el('p', { className: 'empty', textContent: queueStatus === 'pending' ? 'Nothing waiting for review. New submissions appear here.' : 'Choose a wallpaper from the list.' })); return; }
   const file = `/api/admin/submissions/${s.id}/file`, thumb = `/api/admin/submissions/${s.id}/thumbnail`;
   $('#open-original').href = file;
   stopScene?.(); stopScene = null;
-  const mediaView = s.status === 'refused' ? el('p', { className: 'empty', textContent: 'The file was deleted after refusal.' })
+  const closed = ['refused', 'withdrawn'].includes(s.status);
+  const mediaView = closed ? el('p', { className: 'empty', textContent: s.removed ? 'Taken down: the files were deleted from public storage.' : s.status === 'withdrawn' ? 'Withdrawn by the artist; the file was deleted.' : 'The file was deleted after refusal.' })
     : s.kind === 'Animated' ? el('video', { src: file, poster: thumb, muted: true, loop: true, autoplay: !reduce, playsInline: true, controls: reduce })
     : el('img', { src: s.extension === 'aetherscene' ? file : thumb, alt: `Preview of ${s.title}` });
   if (s.extension === 'aetherscene' && s.status !== 'refused' && s.status !== 'published') {
@@ -176,19 +177,19 @@ function renderStage() {
   }
   // Subject (0.64.3): where the artist marked the subject; the reviewer can move it before approving.
   focusDraft = s.focusPoint || null;
-  $('#insp-subject').hidden = s.status === 'refused';
+  $('#insp-subject').hidden = closed;
   $('#insp-subject-hint').textContent = s.status === 'pending'
     ? 'Ultrawide and portrait displays crop around this point. Move it if it misses the subject; Save or Approve keeps your change.'
     : 'Ultrawide and portrait displays crop around this point.';
-  if (s.status !== 'refused') {
+  if (!closed) {
     const id = s.id;
     focusModule().then(({ focusPicker }) => {
       if (currentId !== id) return;
       focusPicker($('#insp-focus'), { src: thumb, point: focusDraft, disabled: s.status !== 'pending', onChange: (p) => { focusDraft = p; } });
     }).catch(() => toast('The subject marker could not be loaded.', true));
   } else $('#insp-focus').replaceChildren();
-  $('#insp-status').textContent = { pending: 'Waiting for review', approved: 'Approved, waiting to publish', published: 'Live in the app', refused: 'Refused' }[s.status];
-  $('#insp-status').className = `pill ${s.status}`;
+  $('#insp-status').textContent = s.removed ? 'Taken down' : { pending: 'Waiting for review', approved: 'Approved, waiting to publish', published: 'Live in the app', refused: 'Refused', withdrawn: 'Withdrawn by the artist' }[s.status];
+  $('#insp-status').className = `pill ${s.removed ? 'removed' : s.status}`;
   $('#insp-title').textContent = s.title;
   $('#insp-author').textContent = `by ${s.authorName}`;
   const f = form.elements, editable = s.status === 'pending';
@@ -199,10 +200,12 @@ function renderStage() {
     ['Email', s.authorEmail], ['Website', s.authorURL || 'None'], ['AI tools', s.aiTools === 'yes' ? 'Yes' : 'No'],
     ['Rights', s.agreementVersion ? `Accepted the Artist Agreement (version ${s.agreementVersion}) on ${s.rightsConfirmedAt} UTC` : `Confirmed the older contribution terms on ${s.rightsConfirmedAt} UTC`], ['Sent', `${s.submittedAt} UTC`],
     ['Emails', `Received: ${s.receivedEmail || '—'}${s.decisionEmail ? `, decision: ${s.decisionEmail}` : ''}`]];
-  if (s.publishedAt) facts.push(['Live since', `${s.publishedAt} UTC`]);
+  if (s.publishedAt) facts.push([s.removed ? 'Was live from' : 'Live since', `${s.publishedAt} UTC`]);
   $('#insp-facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, k === 'Website' && s.authorURL ? el('a', { href: s.authorURL, target: '_blank', rel: 'noopener noreferrer', textContent: v }) : v)]));
-  $('#insp-note').textContent = s.refusalReason ? `Refusal reason: ${s.refusalReason}` : s.description ? `Note from the artist: ${s.description}` : '';
+  $('#insp-note').textContent = s.refusalReason ? `${s.removed ? 'Take-down note' : 'Refusal reason'}: ${s.refusalReason}` : s.description ? `Note from the artist: ${s.description}` : '';
   $('#decision').hidden = !editable;
+  $('#live-actions').hidden = s.status !== 'published';
+  $('#test-publish').hidden = !subs.storageConnected;
   $('#approve').firstChild.textContent = subs.publishing === 'on' ? 'Approve and publish ' : 'Approve ';
 }
 function edits() { const f = $('#inspector').elements; return { title: f.title.value, authorName: f.authorName.value, category: f.category.value, tags: f.tags.value.split(',').map((t) => t.trim()).filter(Boolean), focusPoint: focusDraft }; }
@@ -242,6 +245,45 @@ for (const b of $$('.stage-tools button')) b.onclick = () => {
   for (const o of $$('.stage-tools button')) o.setAttribute('aria-pressed', String(o === b));
   $('#device').className = `device ${b.dataset.device}`;
 };
+// ---------- Take down (20 Dec 2026) ----------
+// From the Live tab or a Library tile: removes the wallpaper from catalog.json; optional email to the artist.
+let takingDown = null;
+function openTakedown(id, title, hasArtist) {
+  takingDown = { id, title };
+  $('#takedown-title').textContent = title; $('#takedown-reason').value = ''; $('#takedown-error').textContent = '';
+  $('#takedown-notify').checked = hasArtist; $('#takedown-notify').closest('label').hidden = !hasArtist;
+  $('#takedown-dialog').showModal(); $('#takedown-reason').focus();
+}
+$('#takedown').onclick = () => { const s = subs.submissions.find((x) => x.id === currentId); if (s?.wallpaperID) openTakedown(s.wallpaperID, s.title, true); };
+$('#takedown-cancel').onclick = () => $('#takedown-dialog').close();
+$('#takedown-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const send = $('#takedown-send'); send.disabled = true;
+  try {
+    const r = await api(`/api/admin/catalog/${encodeURIComponent(takingDown.id)}/remove`, 'POST', { reason: $('#takedown-reason').value.trim(), notify: $('#takedown-notify').checked && !$('#takedown-notify').closest('label').hidden });
+    $('#takedown-dialog').close();
+    if (overview) overview.wallpapers = overview.wallpapers.filter((w) => w.id.toLowerCase() !== String(r.removed).toLowerCase());
+    toast(`“${takingDown.title}” was taken down${r.email === 'sent' ? ' and the artist was emailed' : r.email ? `, but the email was not sent (${r.email})` : ''}.`, Boolean(r.email && r.email !== 'sent'));
+    currentId = null; await loadSubs(); renderLibrary();
+  } catch (err) { $('#takedown-error').textContent = err.message; } finally { send.disabled = false; }
+});
+
+// ---------- Test publish (20 Dec 2026) ----------
+$('#test-publish').onclick = () => busy(async () => {
+  const s = subs.submissions.find((x) => x.id === currentId); if (!s) return;
+  await api(`/api/admin/submissions/${s.id}`, 'PATCH', edits());
+  const r = await api(`/api/admin/submissions/${s.id}/test-publish`, 'POST', {});
+  $('#test-title').textContent = s.title;
+  $('#test-checks').replaceChildren(...r.checks.map((c) => el('li', { textContent: c })));
+  const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener noreferrer', textContent: text });
+  $('#test-links').replaceChildren('Open the ', link(r.entry.remoteAsset.url, 'published file'), ', its ', link(r.entry.remoteAsset.thumbnailURL, 'preview'), ' or ', link(r.catalogURL, 'catalog-test.json'), '. The submission is still waiting for your decision.');
+  $('#test-dialog').showModal();
+});
+$('#test-clear').onclick = async () => {
+  try { const r = await api('/api/admin/test-publish', 'DELETE'); toast(`Deleted ${r.removed} test ${r.removed === 1 ? 'file' : 'files'} and catalog-test.json.`); $('#test-dialog').close(); }
+  catch (err) { toast(err.message, true); }
+};
+
 document.addEventListener('keydown', (e) => {
   if ($('#view-review').hidden || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
@@ -294,7 +336,8 @@ function renderLibrary() {
     if (w.focusPoint) img.style.objectPosition = `${w.focusPoint.x * 100}% ${w.focusPoint.y * 100}%`;
     const subject = el('button', { type: 'button', className: `set-subject${w.focusPoint ? ' marked' : ''}`, textContent: w.focusPoint ? 'Subject marked' : 'Mark subject',
       ariaLabel: `${w.focusPoint ? 'Change' : 'Mark'} the subject of ${w.title}`, onclick: () => openFocus(w) });
-    return el('li', { className: 'tile', style: { '--g': g } }, img, subject, el('span', { className: 'kind', textContent: w.kind === 'Animated' ? 'Animated' : 'Still' }),
+    const down = el('button', { type: 'button', className: 'take-down', textContent: 'Take down', ariaLabel: `Take down ${w.title}`, onclick: () => openTakedown(w.id, w.title, Boolean((subs?.submissions || []).find((x) => x.status === 'published' && x.wallpaperID?.toLowerCase() === w.id.toLowerCase()))) });
+    return el('li', { className: 'tile', style: { '--g': g } }, img, subject, down, el('span', { className: 'kind', textContent: w.kind === 'Animated' ? 'Animated' : 'Still' }),
       el('div', { className: 'info' }, el('strong', { textContent: w.title }),
         el('small', {}, el('span', { textContent: author(w) }), el('span', { textContent: r ? `★ ${Number(r.average).toFixed(1)} (${r.count})` : 'Not rated' }), el('span', { textContent: `↓ ${d}` }), el('span', { textContent: `Kept ${k}`, title: 'Kept on a desktop for a day' }))));
   }));

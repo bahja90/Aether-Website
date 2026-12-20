@@ -31,3 +31,9 @@ Apple sales reporting credentials remain unconfigured. Opt-in app activity start
 ## Artist submissions — 2026-12-02
 
 See `docs/ADR-0001-author-submissions.md`. Production bindings: `SUBMISSIONS` → R2 `aether-submissions` (private), `CATALOG` → R2 `aether-storage`. Migration `0002-submissions.sql` is applied to `aether-community` and `aether-community-preview`. Preview deployments have no R2 bindings, so they cannot publish. Email: Resend domain `aetherart.app` (Ireland region) is verified via `send`/`rsend` CNAMEs, `resend._domainkey` TXT and `_dmarc` (p=none); the owner adds the Pages secret `RESEND_API_KEY`. The publishing switch in the Observatory is **off** until the App Store Content Rights answer is updated.
+
+## Take down and test publish — 20 December 2026
+
+- **Take down** (Review › Live, or a tile in Library): removes the wallpaper from `catalog.json` (the previous catalog is backed up to `catalog-backups/` first), deletes artist files under `community/`, and optionally emails the artist the note you write. Aether's own wallpapers keep their files. The submission becomes `withdrawn` with its `published_at` kept, which the Observatory and the artist page show as "Taken down" / "Removed". No migration is needed.
+- **Test publish** (Review › Pending): runs every publishing step on the real buckets without changing `catalog.json` or the submission. Files go to `community-test/`, and `catalog-test.json` gets the live catalog plus that entry (no released app reads it). The "now live" email goes to `ADMIN_EMAIL` as a preview marked [Test]. "Delete test files" removes `community-test/` and `catalog-test.json`.
+- Emails are signed "Mohamed, Aether Engine" (`SIGNATURE` in `server/email.js`). The "now live" email shows the wallpaper's public preview; only https JPEGs on the catalog hosts are embedded.

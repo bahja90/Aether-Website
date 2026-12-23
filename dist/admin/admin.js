@@ -214,11 +214,91 @@ function renderStage() {
   if (s.publishedAt) facts.push([s.removed ? 'Was live from' : 'Live since', `${s.publishedAt} UTC`]);
   $('#insp-facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, k === 'Website' && s.authorURL ? el('a', { href: s.authorURL, target: '_blank', rel: 'noopener noreferrer', textContent: v }) : v)]));
   $('#insp-note').textContent = s.refusalReason ? `${s.removed ? 'Take-down note' : 'Refusal reason'}: ${s.refusalReason}` : s.description ? `Note from the artist: ${s.description}` : '';
+  renderMarked(s, closed);
   $('#decision').hidden = !editable;
   $('#live-actions').hidden = s.status !== 'published';
   $('#test-publish').hidden = !subs.storageConnected;
   $('#approve').firstChild.textContent = subs.publishing === 'on' ? 'Approve and publish ' : 'Approve ';
 }
+// ---------- Watermarked copies (0.66) ----------
+// The public only ever gets a copy with the mark inside the picture. Stills are marked here in the browser;
+// videos (and pictures this browser can't open) with Packaging/mark-wallpaper.swift on the Mac.
+const markModule = () => import('/admin/mark.js?v=1');
+const extensionOf = (name) => (name.split('.').pop() || '').toLowerCase();
+let choosing = null;
+function chooseMarked(use) { choosing = use; $('#marked-file').value = ''; $('#marked-file').click(); }
+$('#marked-file').onchange = () => { const file = $('#marked-file').files[0], use = choosing; choosing = null; if (file && use) use(file); };
+async function makeMarked(target, src, extension, progress) {
+  const { markPicture, uploadMarked } = await markModule();
+  const copy = await markPicture(src, extension);
+  await uploadMarked(target, copy.file, copy.extension, progress);
+}
+async function sendMarked(target, file, progress) { const { uploadMarked } = await markModule(); await uploadMarked(target, file, extensionOf(file.name), progress); }
+const stillExtension = (s) => s.extension === 'aetherscene' ? 'png' : s.extension;
+async function ensureMarked(s) {
+  if (s.marked) return;
+  if (s.kind === 'Animated') throw new Error('Choose the watermarked video first. Make it with mark-wallpaper on your Mac.');
+  toast('Making the watermarked copy…');
+  await makeMarked(`submission/${s.id}`, `/api/admin/submissions/${s.id}/file`, stillExtension(s));
+  s.marked = true;
+}
+function renderMarked(s, closed) {
+  const open = !closed && s.status !== 'published', still = s.kind !== 'Animated';
+  $('#insp-marked').hidden = !open;
+  if (!open) return;
+  $('#insp-marked-hint').textContent = s.marked ? 'Ready. This copy goes to everyone; the original stays private for supporters.'
+    : still ? 'Made automatically when you approve. Everyone gets this copy; the original stays private for supporters.'
+      : 'A video needs one more step: make the copy with mark-wallpaper on your Mac, then choose it here before you approve.';
+  $('#mark-make').hidden = !still; $('#mark-make').textContent = s.marked ? 'Make it again' : 'Make it now';
+}
+async function marking(work) {
+  const buttons = [$('#mark-make'), $('#mark-choose')]; buttons.forEach((b) => (b.disabled = true));
+  try { await work(); toast('The watermarked copy is stored.'); await loadSubs(); } catch (e) { toast(e.message, true); } finally { buttons.forEach((b) => (b.disabled = false)); }
+}
+$('#mark-make').onclick = () => { const s = subs.submissions.find((x) => x.id === currentId); if (s) marking(async () => { s.marked = false; await ensureMarked(s); }); };
+$('#mark-choose').onclick = () => { const id = currentId; chooseMarked((file) => marking(() => sendMarked(`submission/${id}`, file))); };
+
+// Wallpapers published before clean files became private, moved over in four steps.
+let protection = null, protecting = false;
+const inState = (...states) => (protection || []).filter((w) => states.includes(w.state));
+async function loadProtection() { try { protection = (await api('/api/admin/marked')).wallpapers; } catch { protection = null; } renderProtection(); }
+function renderProtection() {
+  const box = $('#protect'), left = inState('open', 'marked', 'prepared', 'protected');
+  box.hidden = !left.length; if (!left.length) return;
+  const n = (state) => inState(state).length, stills = inState('open').filter((w) => w.kind !== 'Animated').length;
+  $('#protect-summary').textContent = [[n('open'), 'still public without a watermark'], [n('marked'), 'copied'], [n('prepared'), 'ready to switch'], [n('protected'), 'switched, old file still public'], [n('done'), 'done']].filter(([c]) => c).map(([c, t]) => `${c} ${t}`).join(' · ');
+  $('#protect-mark').disabled = protecting || !stills; $('#protect-prepare').disabled = protecting || !n('marked');
+  $('#protect-switch').disabled = protecting || !n('prepared'); $('#protect-clean').disabled = protecting || !n('protected');
+  $('#protect-videos').replaceChildren(...inState('open').filter((w) => w.kind === 'Animated').map((w) => el('li', {}, el('span', { textContent: `${w.title} (video)` }),
+    el('button', { type: 'button', disabled: protecting, textContent: 'Choose the watermarked video…', onclick: () => chooseMarked((file) => protect([w], (x, say) => sendMarked(`catalog/${x.id.toLowerCase()}`, file, (p) => say(`Uploading ${x.title}: ${Math.round(p * 100)}%`)))) }))));
+}
+// One after another; a failure stops there and says which wallpaper it was. What is done stays done.
+async function protect(list, work) {
+  if (protecting) return;
+  protecting = true; renderProtection();
+  const say = (text) => { $('#protect-status').textContent = text; };
+  let done = 0;
+  try { for (const w of list) { say(`${done + 1} of ${list.length}: ${w.title}`); await work(w, say); done++; } say(`Finished ${done} of ${list.length}.`); }
+  catch (e) { say(`Stopped at “${list[done].title}”: ${e.message}`); } finally { protecting = false; await loadProtection(); }
+}
+async function confirmProtect(title, text, action) {
+  const d = $('#protect-dialog'); $('#protect-dialog-title').textContent = title; $('#protect-dialog-text').textContent = text; $('#protect-dialog-go').textContent = action;
+  d.returnValue = ''; d.showModal(); await new Promise((r) => d.addEventListener('close', r, { once: true })); return d.returnValue === 'confirm';
+}
+$('#protect-mark').onclick = () => protect(inState('open').filter((w) => w.kind !== 'Animated'), (w) => makeMarked(`catalog/${w.id.toLowerCase()}`, `/api/admin/marked/catalog/${w.id}/original`, w.extension));
+$('#protect-prepare').onclick = () => protect(inState('marked'), (w) => api(`/api/admin/marked/catalog/${w.id}/prepare`, 'POST', {}));
+$('#protect-switch').onclick = async () => {
+  const n = inState('prepared').length;
+  if (!await confirmProtect(`Switch ${n} ${n === 1 ? 'wallpaper' : 'wallpapers'}?`, 'The live catalog then points to the watermarked copies. Aether versions before 0.66 draw a second watermark on new downloads. The old catalog is backed up first.', 'Switch the catalog')) return;
+  try { const r = await api('/api/admin/marked/switch', 'POST', {}); toast(`${r.switched} ${r.switched === 1 ? 'wallpaper' : 'wallpapers'} switched.`); } catch (e) { toast(e.message, true); }
+  await loadProtection();
+};
+$('#protect-clean').onclick = async () => {
+  const list = inState('protected');
+  if (!await confirmProtect(`Delete ${list.length} public ${list.length === 1 ? 'original' : 'originals'}?`, 'This can’t be undone. Each private original is checked first. Afterwards purge the cache for cdn.aetherart.app in Cloudflare, or old copies stay reachable for a while.', 'Delete public originals')) return;
+  protect(list, (w) => api(`/api/admin/marked/catalog/${w.id}/clean-up`, 'POST', {}));
+};
+
 function edits() { const f = $('#inspector').elements; return { title: f.title.value, authorName: f.authorName.value, category: f.category.value, tags: f.tags.value.split(',').map((t) => t.trim()).filter(Boolean), focusPoint: focusDraft }; }
 async function busy(work) {
   const buttons = $$('#decision button'); buttons.forEach((b) => (b.disabled = true));
@@ -228,6 +308,7 @@ $('#save').onclick = () => busy(async () => { await api(`/api/admin/submissions/
 $('#approve').onclick = () => busy(async () => {
   const s = subs.submissions.find((x) => x.id === currentId), next = inQueue()[inQueue().findIndex((x) => x.id === currentId) + 1]?.id;
   await api(`/api/admin/submissions/${s.id}`, 'PATCH', edits());
+  await ensureMarked(s);
   const r = await api(`/api/admin/submissions/${s.id}/approve`, 'POST', {});
   toast(r.waiting ? `Approved “${s.title}”. It goes live when publishing is on.` : `“${s.title}” is live. The artist has been emailed.`);
   currentId = next || null; await loadSubs();
@@ -283,6 +364,7 @@ $('#takedown-form').addEventListener('submit', async (e) => {
 $('#test-publish').onclick = () => busy(async () => {
   const s = subs.submissions.find((x) => x.id === currentId); if (!s) return;
   await api(`/api/admin/submissions/${s.id}`, 'PATCH', edits());
+  await ensureMarked(s);
   const r = await api(`/api/admin/submissions/${s.id}/test-publish`, 'POST', {});
   $('#test-title').textContent = s.title;
   $('#test-checks').replaceChildren(...r.checks.map((c) => el('li', { textContent: c })));
@@ -497,7 +579,7 @@ async function loadSubs() {
 }
 async function refresh() {
   $('#refresh').disabled = true;
-  await Promise.all([loadOverview(), loadSubs(), loadArtists()]);
+  await Promise.all([loadOverview(), loadSubs(), loadArtists(), protecting ? null : loadProtection()]);
   renderStatus(); renderToday(); renderLibrary(); renderAudience(); renderReports(); drawCharts();
   $('#refresh').disabled = false;
 }

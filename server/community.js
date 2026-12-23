@@ -5,6 +5,8 @@ import {publicSubmissions,adminSubmissions} from './submissions.js';
 import {adminArtists,featuredArtist} from './artists.js';
 import {artistPortal,artistAvatar} from './artist-portal.js';
 import {countDownload} from './downloads.js';
+import {cleanPass,cleanFile,appleNotification} from './originals.js';
+import {adminMarked} from './marked.js';
 export {json};
 // Cached custom domain first; the r2.dev development URL stays as a fallback.
 export const catalogURLs=['https://cdn.aetherart.app/catalog.json','https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev/catalog.json'];
@@ -53,6 +55,10 @@ export async function handle(request,env){
         if(request.method!=='GET'&&request.headers.get('origin')!==url.origin)return json({error:'Invalid origin'},403);
         return await adminArtists(request,env,route);
       }
+      if(route==='admin/marked'||route.startsWith('admin/marked/')){
+        if(request.method!=='GET'&&request.headers.get('origin')!==url.origin)return json({error:'Invalid origin'},403);
+        return await adminMarked(request,env,route,url);
+      }
       if(route.startsWith('admin/submissions')||route.startsWith('admin/settings')||route.startsWith('admin/catalog/')||route==='admin/test-publish')return await adminSubmissions(request,env,route,url);
       if(request.method==='GET'&&route==='admin/overview'){
         const wallpapers=await catalog();
@@ -93,6 +99,11 @@ export async function handle(request,env){
     if(route.startsWith('artist/'))return await artistPortal(request,env,route,url);
     const avatar=route.match(/^artists\/([0-9a-f]{32})\/avatar$/);
     if(avatar&&request.method==='GET')return await artistAvatar(env,avatar[1]);
+    // Clean files for supporters (Aether 0.66): the purchase is checked here, never taken on trust.
+    if(route==='clean/pass'&&request.method==='POST')return await cleanPass(request,env);
+    if(route==='apple/notifications'&&request.method==='POST')return await appleNotification(request,env);
+    const clean=route.match(/^clean\/([A-Za-z0-9-]{1,80})$/);
+    if(clean&&request.method==='GET')return await cleanFile(request,env,clean[1],catalog);
     if(!await limited(request,env,'public'))return json({error:'Too many requests. Try again shortly.'},429);
     if(route==='ratings'&&request.method==='GET'){
       const [rows,keeps]=await Promise.all([

@@ -43,7 +43,7 @@ export class Bucket{
   resumeMultipartUpload(key,uploadId){const bucket=this;return {
     async uploadPart(n,body){const bytes=await bytesOf(body);bucket.uploads.get(uploadId).parts.set(n,bytes);return {partNumber:n,etag:`p${n}`};},
     async complete(parts){await tick();const u=bucket.uploads.get(uploadId);if(!u)throw new Error('no such upload');bucket.uploads.delete(uploadId);
-      bucket.objects.set(key,{bytes:Buffer.concat(parts.map(p=>u.parts.get(p.partNumber))),httpMetadata:u.httpMetadata,etag:`e${++bucket.version}`});},
+      bucket.objects.set(key,{bytes:new Uint8Array(Buffer.concat(parts.map(p=>u.parts.get(p.partNumber)))),httpMetadata:u.httpMetadata,etag:`e${++bucket.version}`});},
     async abort(){bucket.uploads.delete(uploadId);}};}
 }
 
@@ -54,6 +54,16 @@ export const png=size=>{const b=new Uint8Array(size);b.set([0x89,0x50,0x4E,0x47]
 export const jpeg=(size=500)=>{const b=new Uint8Array(size);b.set([0xFF,0xD8,0xFF,0xE0]);return b;};
 export const meta=(file,extra={})=>({authorName:'Lina Artist',authorEmail:'lina@example.com',title:'Quiet Harbour',category:'Nature',tags:[],aiTools:'no',rights:true,agreement:'2026-12-11',
   extension:'png',byteCount:file.length,sha256:createHash('sha256').update(file).digest('hex'),pixelWidth:3840,pixelHeight:2160,palette:{primary:'102030',secondary:'405060',accent:'A0B0C0'},...extra});
+
+/** Uploads `file` as the watermarked copy of `target`; returns its bytes. */
+export async function markCopy(send,target,file,extension='jpg'){
+  const about={byteCount:file.length,sha256:createHash('sha256').update(file).digest('hex'),extension};
+  const begun=await send(`admin/marked/${target}`,'POST',about);if(begun.status!==201)throw new Error(await begun.text());
+  const {uploadId,partSize,parts}=await begun.json(), sent=[];
+  for(let n=1;n<=parts;n++)sent.push(await (await send(`admin/marked/${target}/part?part=${n}&upload=${encodeURIComponent(uploadId)}`,'PUT',file.slice((n-1)*partSize,n*partSize))).json());
+  const done=await send(`admin/marked/${target}/complete`,'POST',{...about,uploadId,parts:sent});if(done.status!==200)throw new Error(await done.text());
+  return file;
+}
 
 /** A fresh site: `call` is a visitor's request, `admin` the owner's, `mail` every email sent. */
 export async function site(t){
@@ -90,5 +100,9 @@ export async function site(t){
     if(complete){const r=await finish();if(r.status!==200)throw new Error(await r.text());}
     return {id,token,finish,headers};
   };
-  return {env,sql:env.DB.sql,mail,call,admin,logIn,upload,cookies,catalog:async()=>JSON.parse(await (await env.CATALOG.get('catalog.json')).text())};
+  // The Observatory's watermarked copy: made by the owner before a work can be approved.
+  const mark=(id,type='submission',file=jpeg(900+Math.floor(Math.random()*9000)),extension='jpg')=>markCopy((path,method,payload)=>call(path,{method,payload,
+    headers:{'Cf-Access-Jwt-Assertion':assertion,...(payload instanceof Uint8Array?{'Content-Length':String(payload.length)}:{})}}),`${type}/${id}`,file,extension);
+  const approve=async id=>{await mark(id);return admin(`admin/submissions/${id}/approve`,'POST',{});};
+  return {mark,approve,env,sql:env.DB.sql,mail,call,admin,logIn,upload,cookies,catalog:async()=>JSON.parse(await (await env.CATALOG.get('catalog.json')).text())};
 }

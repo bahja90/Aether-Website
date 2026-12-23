@@ -1,8 +1,9 @@
 // Artist submissions: upload → pending review → approve (publish to the catalog) or refuse (with reason).
 // Bindings: DB (D1), SUBMISSIONS (private R2 bucket), CATALOG (public R2 bucket aether-storage).
-import {json,hash,randomHex,limited,visitor,body,readBytes,plainText,hasLink,BadRequest,DAY} from './util.js';
+import {json,hash,randomHex,limited,visitor,body,readBytes,plainText,hasLink,rangeOf,BadRequest,DAY} from './util.js';
 import {sendEmail,templates} from './email.js';
 import {sessionArtist} from './artist-portal.js';
+import {originalKey,markedKey,markedCopy} from './originals.js';
 
 // The categories artists choose from are the app's sidebar categories, in the app's order: Aether's
 // WallpaperCategory.browsingCategories with their browsingTitle (Sources/Aether/Models/Wallpaper.swift),
@@ -34,7 +35,7 @@ const SCENE_MAGIC='AETHERSCENE1';
 export const AGREEMENT_VERSION='2026-12-11';
 export const LIMITS={minLong:3840,minShort:2160,maxBytes:2000*1024*1024,partSize:50*1024*1024,appMaxBytes:2*1024*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
 // 0.54 trusts only r2.dev for assets; keep new entries there until 0.54 is retired (Packaging/R2_CATALOG.md in the app repo).
-const ASSET_BASE='https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev';
+export const ASSET_BASE='https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev';
 const CATALOG_KEY='catalog.json';
 
 const clean=(v,max)=>typeof v==='string'?v.trim().replace(/\s+/g,' ').slice(0,max+1):'';
@@ -102,6 +103,8 @@ export function signatureMatches(extension,bytes){
 
 export const fileKey=id=>`submissions/${id}/original`, thumbKey=id=>`submissions/${id}/preview.jpg`, uploadKey=id=>`submissions/${id}/upload`;
 export const sceneKey=id=>`submissions/${id}/scene.json`;
+/** Everything stored for a submission that was finished uploading. */
+export const stagedKeys=id=>[fileKey(id),thumbKey(id),sceneKey(id),markedKey(`submission/${id}`)];
 
 const clamp=(v,lo,hi,d)=>typeof v==='number'&&Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):d;
 const UUID=/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
@@ -322,9 +325,11 @@ export async function publicSubmissions(request,env,route,url){
 }
 
 // ---------- Publishing ----------
-const slug=v=>v.normalize('NFKD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,48)||'wallpaper';
+export const slug=v=>v.normalize('NFKD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,48)||'wallpaper';
 
-export function catalogEntry(row,wallpaperID,variantID,base=ASSET_BASE,scene=null,folder='community'){
+// `marked` is the public copy with the watermark inside it: the entry's address, size and fingerprint
+// describe that copy. `clean` describes the original, which only supporters get (server/originals.js).
+export function catalogEntry(row,wallpaperID,variantID,marked,base=ASSET_BASE,scene=null,folder='community'){
   const stem=`${folder}/${slug(row.title)}-${wallpaperID.slice(0,8).toLowerCase()}`;
   // A scene publishes its picture or video as a normal asset, plus its settings under `scene`.
   const media=scene?scene.media:{extension:row.extension,sha256:row.sha256,length:row.byte_count};
@@ -332,7 +337,8 @@ export function catalogEntry(row,wallpaperID,variantID,base=ASSET_BASE,scene=nul
     palette:JSON.parse(row.palette),
     variants:[{id:variantID,pixelWidth:row.pixel_width,pixelHeight:row.pixel_height,label:`${row.pixel_width} × ${row.pixel_height}`}],
     isFavorite:false,playbackRate:1,contentOrigin:'catalog',
-    remoteAsset:{url:`${base}/${stem}.${media.extension}`,thumbnailURL:`${base}/${stem}-preview.jpg`,sha256:media.sha256,byteCount:media.length},
+    remoteAsset:{url:`${base}/${stem}.${marked.extension}`,thumbnailURL:`${base}/${stem}-preview.jpg`,sha256:marked.sha256,byteCount:marked.byte_count,
+      clean:{sha256:media.sha256,byteCount:media.length,extension:media.extension}},
     tags:JSON.parse(row.tags),author:row.author_name};
   if(scene&&(scene.scene.layers.length||scene.scene.clock))entry.scene=scene.scene;
   // Read by app 0.63+; older versions ignore unknown keys.
@@ -340,6 +346,7 @@ export function catalogEntry(row,wallpaperID,variantID,base=ASSET_BASE,scene=nul
   return entry;
 }
 
+export const extensionsOf=kind=>kind==='Static'?['png','jpg','jpeg','heic','webp']:['mp4','mov','m4v'];
 // Mirrors RemoteWallpaperCatalog.validate in the app: one bad entry would hide the whole catalog.
 export function validateEntry(w){
   const a=w.remoteAsset, ext=u=>u.split('.').pop().toLowerCase(), host=u=>{try{const x=new URL(u);return x.protocol==='https:'&&!x.search&&!x.hash&&!x.port?x.host:'';}catch{return '';}};
@@ -349,12 +356,13 @@ export function validateEntry(w){
     &&a&&hosts.has(host(a.url))&&hosts.has(host(a.thumbnailURL))&&ext(a.thumbnailURL)==='jpg'
     &&/^[0-9a-f]{64}$/.test(a.sha256)&&Number.isInteger(a.byteCount)&&a.byteCount>0&&a.byteCount<=LIMITS.appMaxBytes
     &&w.variants.length>=1&&w.variants.length<=10&&w.variants.every(v=>v.pixelWidth>=1&&v.pixelWidth<=16384&&v.pixelHeight>=1&&v.pixelHeight<=16384)
-    &&(w.kind==='Static'?['png','jpg','jpeg','heic','webp']:['mp4','mov','m4v']).includes(ext(a.url))
+    &&extensionsOf(w.kind).includes(ext(a.url))
+    &&(a.clean===undefined||(/^[0-9a-f]{64}$/.test(a.clean.sha256)&&a.clean.sha256!==a.sha256&&Number.isInteger(a.clean.byteCount)&&a.clean.byteCount>0&&a.clean.byteCount<=LIMITS.appMaxBytes&&extensionsOf(w.kind).includes(a.clean.extension)))
     &&validFocus(w.focusPoint)
     &&(w.scene===undefined||(Array.isArray(w.scene.layers)&&w.scene.layers.length<=4&&w.scene.layers.every(l=>SCENE_EFFECTS.includes(l.kind))));
 }
 
-async function copyObject(from,fromKey,to,toKey,options={}){
+export async function copyObject(from,fromKey,to,toKey,options={}){
   const object=await from.get(fromKey);
   if(!object)throw new Error(`Missing staged file ${fromKey}`);
   await to.put(toKey,object.body,{httpMetadata:object.httpMetadata,...options});
@@ -364,7 +372,7 @@ async function copyObject(from,fromKey,to,toKey,options={}){
 // returns a result (null: leave it as it is). The write only succeeds if nobody else changed the file
 // since it was read; otherwise the change is applied again to the newer catalog, so no edit is lost.
 // The previous manifest is kept, so any change can be rolled back by copying it back.
-async function updateCatalog(env,change){
+export async function updateCatalog(env,change){
   for(let attempt=0;attempt<5;attempt++){
     const {text,catalog,etag}=await readCatalog(env), result=change(catalog);
     if(result===null)return null;
@@ -374,7 +382,7 @@ async function updateCatalog(env,change){
   }
   throw new Error('The catalog is being changed by someone else. Please try again.');
 }
-async function readCatalog(env){
+export async function readCatalog(env){
   if(!env.CATALOG)throw new Error('The public storage bucket is not connected.');
   const current=await env.CATALOG.get(CATALOG_KEY);
   if(!current)throw new Error('catalog.json was not found in the public bucket.');
@@ -406,8 +414,12 @@ const published=async(env,id)=>(await env.DB.prepare('SELECT status FROM submiss
 // Publishes approved submissions into catalog.json, oldest first, a batch per request.
 export async function publishApproved(env){
   if(!env.CATALOG)throw new Error('The public storage bucket is not connected.');
-  const rows=(await env.DB.prepare("SELECT * FROM submissions WHERE status='approved' ORDER BY decided_at LIMIT ?").bind(LIMITS.batch).all()).results;
-  if(!rows.length)return {published:0,remaining:0};
+  // Without its watermarked copy a work stays in the queue: the public bucket never gets a clean file.
+  const waiting=async()=>(await env.DB.prepare("SELECT COUNT(*) n,COALESCE(SUM(id NOT IN (SELECT substr(target,12) FROM marked_files WHERE target LIKE 'submission/%')),0) unmarked FROM submissions WHERE status='approved'").first());
+  const rows=(await env.DB.prepare("SELECT * FROM submissions WHERE status='approved' AND id IN (SELECT substr(target,12) FROM marked_files WHERE target LIKE 'submission/%') ORDER BY decided_at LIMIT ?").bind(LIMITS.batch).all()).results;
+  const report=async count=>{const {n,unmarked}=await waiting();
+    return {published:count,remaining:n,...(unmarked?{error:`${unmarked} approved ${unmarked===1?'work needs its':'works need their'} watermarked copy before going live.`}:{})};};
+  if(!rows.length)return report(0);
   const room=LIMITS.catalogEntries-(await readCatalog(env)).catalog.wallpapers.length;
   if(room<=0)return {published:0,remaining:rows.length,error:'The catalog is full (1,000 wallpapers).'};
   const ready=[];
@@ -417,18 +429,22 @@ export async function publishApproved(env){
     const wallpaperID=(await env.DB.prepare('SELECT wallpaper_id FROM submissions WHERE id=?').bind(row.id).first()).wallpaper_id;
     const scene=row.extension==='aetherscene'?await storedScene(env,row.id):null;
     if(row.extension==='aetherscene'&&!scene){if(await published(env,row.id))continue;throw new Error(`“${row.title}” is missing its checked scene settings and was not published.`);}
-    const entry=catalogEntry(row,wallpaperID,crypto.randomUUID().toUpperCase(),ASSET_BASE,scene);
+    const marked=await markedCopy(env,`submission/${row.id}`), media=scene?scene.media:{sha256:row.sha256,contentType:row.content_type};
+    if(!marked){if(await published(env,row.id))continue;throw new Error(`“${row.title}” has no watermarked copy and was not published.`);}
+    const entry=catalogEntry(row,wallpaperID,crypto.randomUUID().toUpperCase(),marked,ASSET_BASE,scene);
     if(!validateEntry(entry))throw new Error(`“${row.title}” failed the catalog check and was not published.`);
     const path=u=>new URL(u).pathname.slice(1);
     if(scene){
-      // Copy only the picture or video out of the package; R2 checks its SHA-256 on the way.
+      // Keep only the picture or video out of the package; R2 checks its SHA-256 on the way.
       const part=await env.SUBMISSIONS.get(fileKey(row.id),{range:{offset:scene.media.offset,length:scene.media.length}});
       if(!part){if(await published(env,row.id))continue;throw new Error(`Missing staged file for “${row.title}”`);}
-      await env.CATALOG.put(path(entry.remoteAsset.url),part.body,{sha256:scene.media.sha256,httpMetadata:{contentType:scene.media.contentType}});
+      await env.SUBMISSIONS.put(originalKey(wallpaperID,media.sha256),part.body,{sha256:media.sha256,httpMetadata:{contentType:media.contentType}});
     }else{
-      try{await copyObject(env.SUBMISSIONS,fileKey(row.id),env.CATALOG,path(entry.remoteAsset.url),{sha256:row.sha256});}
+      try{await copyObject(env.SUBMISSIONS,fileKey(row.id),env.SUBMISSIONS,originalKey(wallpaperID,media.sha256),{sha256:media.sha256});}
       catch(error){if(await published(env,row.id))continue;throw error;}
     }
+    try{await copyObject(env.SUBMISSIONS,markedKey(`submission/${row.id}`),env.CATALOG,path(entry.remoteAsset.url),{sha256:marked.sha256});}
+    catch(error){if(await published(env,row.id))continue;throw error;}
     try{await copyObject(env.SUBMISSIONS,thumbKey(row.id),env.CATALOG,path(entry.remoteAsset.thumbnailURL));}
     catch(error){if(await published(env,row.id))continue;throw error;}
     ready.push({row,entry});
@@ -447,10 +463,10 @@ export async function publishApproved(env){
     count++;
     const sent=await sendEmail(env,{to:row.author_email,...templates.live(row),image:entry.remoteAsset.thumbnailURL});
     await env.DB.prepare('UPDATE submissions SET decision_email=? WHERE id=?').bind(sent,row.id).run();
-    await env.SUBMISSIONS.delete([fileKey(row.id),thumbKey(row.id),sceneKey(row.id)]);
+    await env.SUBMISSIONS.delete(stagedKeys(row.id));
+    await env.DB.prepare('DELETE FROM marked_files WHERE target=?').bind(`submission/${row.id}`).run();
   }
-  const left=await env.DB.prepare("SELECT COUNT(*) n FROM submissions WHERE status='approved'").first();
-  return {published:count,remaining:left.n};
+  return report(count);
 }
 
 // ---------- Taking a wallpaper down ----------
@@ -469,6 +485,8 @@ export async function removeFromCatalog(env,wallpaperID,{reason='',notify=false}
   const path=u=>{try{return new URL(u).pathname.slice(1);}catch{return '';}};
   const files=[path(entry.remoteAsset?.url||''),path(entry.remoteAsset?.thumbnailURL||'')].filter(k=>k.startsWith('community/'));
   if(files.length)await env.CATALOG.delete(files);
+  const clean=entry.remoteAsset?.clean;
+  if(files.length&&clean&&env.SUBMISSIONS)await env.SUBMISSIONS.delete(originalKey(id,clean.sha256));
   const row=await env.DB.prepare("SELECT * FROM submissions WHERE lower(wallpaper_id)=? AND status='published'").bind(id).first();
   let email='';
   if(row){
@@ -488,17 +506,16 @@ export async function testPublish(env,row){
   const {catalog}=await readCatalog(env);
   const scene=row.extension==='aetherscene'?await storedScene(env,row.id):null;
   if(row.extension==='aetherscene'&&!scene)fail('This scene is missing its checked settings.');
-  const entry=catalogEntry(row,crypto.randomUUID().toUpperCase(),crypto.randomUUID().toUpperCase(),ASSET_BASE,scene,TEST_FOLDER);
+  // The clean file never goes to public storage, not even for a test.
+  const marked=await markedCopy(env,`submission/${row.id}`);
+  if(!marked)fail('Make the watermarked copy first.');
+  const entry=catalogEntry(row,crypto.randomUUID().toUpperCase(),crypto.randomUUID().toUpperCase(),marked,ASSET_BASE,scene,TEST_FOLDER);
   const checks=[];
   if(!validateEntry(entry))fail('The catalog entry did not pass the app’s catalog check.');
   checks.push('Catalog entry passes the app’s check');
   const path=u=>new URL(u).pathname.slice(1);
-  if(scene){
-    const part=await env.SUBMISSIONS.get(fileKey(row.id),{range:{offset:scene.media.offset,length:scene.media.length}});
-    if(!part)fail('The staged file is missing.');
-    await env.CATALOG.put(path(entry.remoteAsset.url),part.body,{sha256:scene.media.sha256,httpMetadata:{contentType:scene.media.contentType}});
-  }else await copyObject(env.SUBMISSIONS,fileKey(row.id),env.CATALOG,path(entry.remoteAsset.url),{sha256:row.sha256});
-  checks.push('Original copied to public storage and its fingerprint matched');
+  await copyObject(env.SUBMISSIONS,markedKey(`submission/${row.id}`),env.CATALOG,path(entry.remoteAsset.url),{sha256:marked.sha256});
+  checks.push('Watermarked copy in public storage, its fingerprint matched');
   await copyObject(env.SUBMISSIONS,thumbKey(row.id),env.CATALOG,path(entry.remoteAsset.thumbnailURL));
   const copied=await env.CATALOG.get(path(entry.remoteAsset.url),{range:{offset:0,length:16}});
   if(!copied||copied.size!==entry.remoteAsset.byteCount)fail('The copied file has the wrong size.');
@@ -524,19 +541,11 @@ export async function clearTestPublish(env){
 }
 
 const publishingOn=async env=>(await env.DB.prepare("SELECT value FROM settings WHERE key='publishing'").first())?.value==='on';
-const publicRow=r=>({id:r.id,status:r.status,authorName:r.author_name,authorEmail:r.author_email,authorURL:r.author_url,title:r.title,
+const publicRow=r=>({id:r.id,status:r.status,marked:Boolean(r.marked),authorName:r.author_name,authorEmail:r.author_email,authorURL:r.author_url,title:r.title,
   category:r.category,tags:JSON.parse(r.tags),description:r.description,aiTools:r.ai_tools,rightsConfirmedAt:r.rights_confirmed_at,agreementVersion:r.agreement_version,kind:r.kind,extension:r.extension,byteCount:r.byte_count,
   pixelWidth:r.pixel_width,pixelHeight:r.pixel_height,refusalReason:r.refusal_reason,wallpaperID:r.wallpaper_id,
   focusPoint:r.focus_x!=null&&r.focus_y!=null?{x:r.focus_x,y:r.focus_y}:null,
   fromAccount:Boolean(r.artist_id),removed:r.status==='withdrawn'&&Boolean(r.published_at),receivedEmail:r.received_email,decisionEmail:r.decision_email,submittedAt:r.submitted_at,decidedAt:r.decided_at,publishedAt:r.published_at});
-
-function rangeOf(request,size){
-  const m=(request.headers.get('range')||'').match(/^bytes=(\d*)-(\d*)$/);
-  if(!m||(!m[1]&&!m[2]))return null;
-  let start=m[1]?Number(m[1]):Math.max(0,size-Number(m[2])), end=m[1]&&m[2]?Number(m[2]):size-1;
-  end=Math.min(end,size-1);
-  return start<=end?{offset:start,length:end-start+1}:null;
-}
 
 // Serves the preview clip inside a scene package under review (with range requests for <video>).
 async function sceneClip(request,env,row,clip){
@@ -562,12 +571,12 @@ async function media(request,env,row,which){
     if(range)return new Response(object.body,{status:206,headers:{...headers,'Content-Length':String(range.length),'Content-Range':`bytes ${range.offset}-${range.offset+range.length-1}/${m.length}`}});
     return new Response(object.body,{headers:{...headers,'Content-Length':String(m.length)}});
   }
-  // A published scene is only its picture or video, so its type and size differ from the package's.
   const live=row.status==='published', bucket=live?env.CATALOG:env.SUBMISSIONS;
   const type=live?FORMATS[row.public_url.split('.').pop().toLowerCase()]?.type||row.content_type:row.content_type;
   const key=row.status==='published'?new URL(which==='file'?row.public_url:row.public_url.replace(/\.[a-z0-9]+$/,'-preview.jpg')).pathname.slice(1)
     :(which==='file'?fileKey(row.id):thumbKey(row.id));
-  const size=live&&row.extension==='aetherscene'&&which==='file'?(await bucket.get(key,{range:{offset:0,length:1}}))?.size||0:row.byte_count;
+  // What is public is the watermarked copy, so its size differs from the submitted file's.
+  const size=live&&which==='file'?(await bucket.get(key,{range:{offset:0,length:1}}))?.size||0:row.byte_count;
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Accept-Ranges':'bytes',
     'Content-Type':which==='file'?type:'image/jpeg','Content-Security-Policy':"default-src 'none'; sandbox"};
   const range=which==='file'?rangeOf(request,size):null;
@@ -611,7 +620,7 @@ export async function adminSubmissions(request,env,route,url){
       return json(await publishApproved(env));
     }
     if(route==='admin/submissions'&&request.method==='GET'){
-      const rows=await env.DB.prepare("SELECT * FROM submissions WHERE status!='uploading' ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, submitted_at DESC LIMIT 300").all();
+      const rows=await env.DB.prepare("SELECT s.*,EXISTS(SELECT 1 FROM marked_files WHERE target='submission/'||s.id) marked FROM submissions s WHERE status!='uploading' ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, submitted_at DESC LIMIT 300").all();
       return json({publishing:await publishingOn(env)?'on':'off',openForm:await openFormOn(env)?'on':'off',emailConfigured:Boolean(env.RESEND_API_KEY),
         storageConnected:Boolean(env.SUBMISSIONS&&env.CATALOG),categories:CATEGORY_GROUPS,submissions:rows.results.map(publicRow)});
     }
@@ -655,6 +664,7 @@ export async function adminSubmissions(request,env,route,url){
       return json({updated:true});
     }
     if(request.method==='POST'&&action==='approve'){
+      if(!await markedCopy(env,`submission/${id}`))return json({error:'Make the watermarked copy first.'},409);
       const approved=await env.DB.prepare("UPDATE submissions SET status='approved',decided_at=? WHERE id=? AND status='pending'").bind(now(),id).run();
       if(!approved.meta.changes)return json({error:'This submission was withdrawn or reviewed a moment ago.'},409);
       if(!await publishingOn(env))return json({status:'approved',waiting:true});
@@ -668,7 +678,7 @@ export async function adminSubmissions(request,env,route,url){
       if(!refused.meta.changes)return json({error:'This submission was withdrawn or reviewed a moment ago.'},409);
       const sent=await sendEmail(env,{to:row.author_email,...templates.refused(row,reason)});
       await env.DB.prepare('UPDATE submissions SET decision_email=? WHERE id=?').bind(sent,id).run();
-      await env.SUBMISSIONS?.delete([fileKey(id),thumbKey(id),sceneKey(id)]);
+      await env.SUBMISSIONS?.delete(stagedKeys(id));
       return json({status:'refused',email:sent});
     }
     return json({error:'Not found'},404);

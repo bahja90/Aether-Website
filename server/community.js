@@ -1,6 +1,6 @@
 import {requireAdmin} from './access.js';
 import {sales} from './sales.js';
-import {json,hash,limited,body} from './util.js';
+import {json,hash,limited,body,visitor,countUp,BadRequest,DAY} from './util.js';
 import {publicSubmissions,adminSubmissions} from './submissions.js';
 import {adminArtists,featuredArtist} from './artists.js';
 import {artistPortal,artistAvatar} from './artist-portal.js';
@@ -25,12 +25,23 @@ export async function catalog() {
   for(const w of data.wallpapers){if(typeof w.id!=='string'||ids.has(w.id)||!['Static','Animated'].includes(w.kind)||typeof w.title!=='string')throw new Error('Invalid catalog');ids.add(w.id);}
   return data.wallpapers;
 }
-async function client(request,env){
+async function clientID(request){
   const key=request.headers.get('X-Aether-Client')||'';
-  if(!/^[a-f0-9-]{36,80}$/i.test(key))throw new Error('Client identifier required');
-  const id=await hash(key);
+  if(!/^[a-f0-9-]{36,80}$/i.test(key))throw new BadRequest('Client identifier required');
+  return hash(key);
+}
+// An installation identifier is made up by the app, so anyone can invent more of them. Two limits keep
+// invented ones from deciding what is popular: new installations per network and day, and how many
+// installations of one network count for the same wallpaper on one day.
+const NEW_CLIENTS_PER_DAY=50, PER_WALLPAPER=5;
+async function client(request,env){
+  const id=await clientID(request);
+  if(await env.DB.prepare('SELECT 1 known FROM clients WHERE id=?').bind(id).first())return id;
+  if(!await limited(request,env,'new-client',NEW_CLIENTS_PER_DAY,DAY))return null;
   await env.DB.prepare('INSERT OR IGNORE INTO clients(id) VALUES(?)').bind(id).run();return id;
 }
+const countsFor=(request,env,what,wallpaperID)=>countUp(env,`${what}:${wallpaperID}:${visitor(request)}`,PER_WALLPAPER,DAY);
+const POST_ROUTES=['ratings','reports','events','keeps'];
 export async function handle(request,env){
   const url=new URL(request.url),route=url.pathname.replace(/^\/api\/?/,'');
   if(request.method==='OPTIONS')return new Response(null,{status:204});
@@ -103,23 +114,27 @@ export async function handle(request,env){
       return new Response(r.body,{headers:{'Content-Type':'image/jpeg','Cache-Control':'public, max-age=3600','X-Content-Type-Options':'nosniff'}});
     }
     if(request.method==='DELETE'&&route==='participation'){
-      const id=await client(request,env);
+      const id=await clientID(request);
       await env.DB.batch(['ratings','reports','events','keeps','clients'].map(table=>env.DB.prepare(`DELETE FROM ${table} WHERE ${table==='clients'?'id':'client_id'}=?`).bind(id)));
       return json({deleted:true});
     }
     // Anonymous: no installation identifier (0.64.10 and later count every finished download).
     if(request.method==='POST'&&route==='downloads'){const b=await body(request);return await countDownload(request,env,b.wallpaperID,await catalog());}
-    if(request.method!=='POST')return json({error:'Not found'},404);
-    const b=await body(request),id=await client(request,env);
-    if(!await limited(request,env,route,route==='reports'?5:30))return json({error:'Too many requests'},429);
+    if(request.method!=='POST'||!POST_ROUTES.includes(route))return json({error:'Not found'},404);
+    const b=await body(request);
+    if(!await limited(request,env,route,route==='reports'?5:30)||(route==='reports'&&!await limited(request,env,'reports-day',30,DAY)))return json({error:'Too many requests'},429);
+    const id=await client(request,env);
+    if(!id)return json({error:'Too many requests'},429);
     if(route==='events'&&b.type==='active'){
       await env.DB.prepare("INSERT OR IGNORE INTO events(client_id,type,wallpaper_id,day) VALUES(?,'active','',date('now'))").bind(id).run();return json({accepted:true});
     }
     const wallpapers=await catalog();
-    if(!wallpapers.some(w=>w.id.toLowerCase()===String(b.wallpaperID).toLowerCase()))return json({error:'Wallpaper is not published'},400);
-    const wallpaperID=wallpapers.find(w=>w.id.toLowerCase()===b.wallpaperID.toLowerCase()).id.toLowerCase();
+    const wallpaperID=String(b.wallpaperID).toLowerCase();
+    if(!wallpapers.some(w=>w.id.toLowerCase()===wallpaperID))return json({error:'Wallpaper is not published'},400);
     if(route==='ratings'){
       if(!Number.isInteger(b.stars)||b.stars<1||b.stars>5)return json({error:'Choose 1 to 5 stars'},400);
+      const voted=await env.DB.prepare('SELECT 1 voted FROM ratings WHERE wallpaper_id=? AND client_id=?').bind(wallpaperID,id).first();
+      if(!voted&&!await countsFor(request,env,'rating',wallpaperID))return json({error:'Too many ratings from this network today.'},429);
       await env.DB.prepare('INSERT INTO ratings(wallpaper_id,client_id,stars) VALUES(?,?,?) ON CONFLICT(wallpaper_id,client_id) DO UPDATE SET stars=excluded.stars,updated_at=CURRENT_TIMESTAMP').bind(wallpaperID,id,b.stars).run();
       return json(await env.DB.prepare('SELECT ROUND(AVG(stars),2) average,COUNT(*) count FROM ratings WHERE wallpaper_id=?').bind(wallpaperID).first());
     }
@@ -128,11 +143,17 @@ export async function handle(request,env){
       const reportID=crypto.randomUUID();await env.DB.prepare('INSERT INTO reports(id,wallpaper_id,client_id,reason,details) VALUES(?,?,?,?,?)').bind(reportID,wallpaperID,id,b.reason,b.details).run();return json({accepted:true,reportID},201);
     }
     if(route==='keeps'){
+      if(!await countsFor(request,env,'keep',wallpaperID))return json({accepted:true,counted:false});
       await env.DB.prepare("INSERT OR IGNORE INTO keeps(client_id,wallpaper_id,day) VALUES(?,?,date('now'))").bind(id,wallpaperID).run();return json({accepted:true});
     }
     if(route==='events'&&b.type==='download'){
+      if(!await countsFor(request,env,'download-event',wallpaperID))return json({accepted:true,counted:false});
       await env.DB.prepare("INSERT OR IGNORE INTO events(client_id,type,wallpaper_id,day) VALUES(?,'download',?,date('now'))").bind(id,wallpaperID).run();return json({accepted:true});
     }
     return json({error:'Not found'},404);
-  }catch(error){return json({error:['JSON required','Body too large','Body required','Client identifier required'].includes(error.message)?error.message:'Service unavailable. Please try again.'},503);}
+  }catch(error){
+    if(error instanceof BadRequest)return json({error:error.message},400);
+    console.error(route,error);
+    return json({error:'Service unavailable. Please try again.'},503);
+  }
 }

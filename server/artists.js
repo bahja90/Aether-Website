@@ -83,7 +83,9 @@ export async function adminArtists(request,env,route){
     if(!env.RESEND_API_KEY)return json({error:'Email is not set up.'},409);
     const last=Date.parse((await setting(env,'artists_emailed_at'))?.value||'');
     if(Number.isFinite(last)&&Date.now()-last<WEEK)return json({error:'Artists were emailed less than a week ago.'},409);
-    const artists=await artistStats(env);
+    // Artists can turn this email off on their page, and blocked accounts never get it.
+    const skip=new Set((await env.DB.prepare("SELECT email FROM artists WHERE notify_stats=0 OR status='blocked'").all()).results.map(r=>r.email.toLowerCase()));
+    const artists=(await artistStats(env)).filter(a=>!skip.has(a.email.toLowerCase()));
     let sent=0,failed=0;
     for(const a of artists){(await sendEmail(env,{to:a.email,...numbersEmail(a)}))==='sent'?sent++:failed++;}
     await putSetting(env,'artists_emailed_at',new Date().toISOString());

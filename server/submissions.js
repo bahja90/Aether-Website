@@ -1,6 +1,6 @@
 // Artist submissions: upload → pending review → approve (publish to the catalog) or refuse (with reason).
 // Bindings: DB (D1), SUBMISSIONS (private R2 bucket), CATALOG (public R2 bucket aether-storage).
-import {json,hash,limited,body} from './util.js';
+import {json,hash,randomHex,limited,visitor,body,readBytes,plainText,hasLink,BadRequest,DAY} from './util.js';
 import {sendEmail,templates} from './email.js';
 import {sessionArtist} from './artist-portal.js';
 
@@ -37,10 +37,8 @@ export const LIMITS={minLong:3840,minShort:2160,maxBytes:2000*1024*1024,partSize
 const ASSET_BASE='https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev';
 const CATALOG_KEY='catalog.json';
 
-const control=/[\u0000-\u001f\u007f]/;
 const clean=(v,max)=>typeof v==='string'?v.trim().replace(/\s+/g,' ').slice(0,max+1):'';
-class Invalid extends Error{}
-const fail=message=>{throw new Invalid(message);};
+const fail=message=>{throw new BadRequest(message);};
 // Focus point (0.64.3): where the subject sits, 0…1 from the top-left. Missing or null means "not
 // marked" (the app keeps the centre). Anything else must be two finite numbers from 0 to 1, because
 // the app decodes the whole catalog at once and one malformed entry would hide every wallpaper.
@@ -56,15 +54,16 @@ export function validateMetadata(b){
   const author_name=clean(b.authorName,100), title=clean(b.title,100), author_email=clean(b.authorEmail,254).toLowerCase();
   const description=typeof b.description==='string'?b.description.trim().slice(0,1001):'';
   const author_url=clean(b.authorURL||'',200);
-  if(author_name.length<2||author_name.length>100||control.test(author_name))fail('Enter your name (2–100 characters).');
+  if(author_name.length<2||author_name.length>100||!plainText(author_name))fail('Enter your name (2–100 characters).');
   if(author_email.length>254||!/^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i.test(author_email))fail('Enter a valid email address.');
   if(author_url){let u;try{u=new URL(author_url);}catch{fail('Enter a full website link starting with https://, or leave it empty.');}
     if(u.protocol!=='https:'||u.username||u.password)fail('Enter a full website link starting with https://, or leave it empty.');}
-  if(title.length<2||title.length>100||control.test(title))fail('Enter a wallpaper title (2–100 characters).');
+  if(title.length<2||title.length>100||!plainText(title))fail('Enter a wallpaper title (2–100 characters).');
+  if(hasLink(author_name)||hasLink(title))fail('Names and titles can’t contain web addresses. There is a separate field for your website.');
   if(!CATEGORIES.includes(b.category))fail('Choose a category.');
   if(!Array.isArray(b.tags)||b.tags.length>5)fail('Use up to 5 tags.');
   const seen=new Set(), tags=b.tags.map(t=>clean(t,40)).filter(t=>t&&!seen.has(t.toLowerCase())&&seen.add(t.toLowerCase()));
-  if(tags.some(t=>t.length>40||control.test(t)))fail('Each tag can have up to 40 characters.');
+  if(tags.some(t=>t.length>40||!plainText(t)))fail('Each tag can have up to 40 characters.');
   if(description.length>1000)fail('The description can have up to 1,000 characters.');
   const extension=String(b.extension||'').toLowerCase(), format=FORMATS[extension];
   if(!format)fail('Use a PNG, JPEG, HEIC or WebP image, an MP4, MOV or M4V video, or an Aether scene.');
@@ -192,7 +191,6 @@ async function storedScene(env,id){
 }
 export const partCount=bytes=>Math.ceil(bytes/LIMITS.partSize);
 const partLength=(bytes,n)=>n<partCount(bytes)?LIMITS.partSize:bytes-(partCount(bytes)-1)*LIMITS.partSize;
-const randomHex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),v=>v.toString(16).padStart(2,'0')).join('');
 const now=()=>new Date().toISOString().replace('T',' ').slice(0,19);
 const sameOrigin=(request,url)=>request.headers.get('origin')===url.origin;
 
@@ -216,6 +214,13 @@ async function authorized(request,env,id){
 // submit from their account. Settings row 'open_form'; missing means on.
 export const openFormOn=async env=>(await env.DB.prepare("SELECT value FROM settings WHERE key='open_form'").first())?.value!=='off';
 
+// What the review queue really holds: finished uploads in full, unfinished ones only as far as they
+// arrived. Announcing a large file and never sending it takes up nothing.
+const received=`CASE WHEN status='uploading' THEN MIN(byte_count,json_array_length(parts)*?) ELSE byte_count END`;
+const staged=(env,except='')=>env.DB.prepare(`SELECT COUNT(*) n,COALESCE(SUM(${received}),0) bytes FROM submissions
+  WHERE id!=? AND (status IN ('pending','approved') OR (status='uploading' AND (parts!='[]' OR created_at>datetime('now','-1 hour'))))`).bind(LIMITS.partSize,except).first();
+const latestParts=json=>[...new Map(JSON.parse(json).map(p=>[p.partNumber,p])).values()].sort((x,y)=>x.partNumber-y.partNumber);
+
 export async function publicSubmissions(request,env,route,url){
   if(route==='submissions/status'&&request.method==='GET'){
     const artist=await sessionArtist(request,env);
@@ -223,85 +228,97 @@ export async function publicSubmissions(request,env,route,url){
   }
   if(!env.SUBMISSIONS)return json({error:'Submissions are not open yet.'},503);
   if(!sameOrigin(request,url))return json({error:'Invalid origin'},403);
-  if(!await limited(request,env,'submit',20))return json({error:'Too many requests. Try again in a minute.'},429);
-  try{
-    if(request.method==='POST'&&route==='submissions'){
-      const b=await body(request,8192), artist=await sessionArtist(request,env);
-      if(artist){
-        // From the artist's account: name, email and website come from their profile.
-        if(artist.status==='blocked')return json({error:'This account can’t send new work. Write to contact@aetherart.app if you think this is a mistake.'},403);
-        if(!artist.name)return json({error:'Add your artist name on your profile first.'},400);
-        Object.assign(b,{authorName:artist.name,authorEmail:artist.email,authorURL:artist.website||''});
-      }else if(!await openFormOn(env))return json({error:'Log in to your artist account to send work.'},401);
-      const meta=validateMetadata(b);
-      const ipHash=await hash(`${env.RATE_LIMIT_SALT}:submitter:${request.headers.get('CF-Connecting-IP')||'unknown'}`);
-      await cleanupAbandoned(env);
-      const today=await env.DB.prepare("SELECT COUNT(*) n FROM submissions WHERE ip_hash=? AND created_at > datetime('now','-1 day')").bind(ipHash).first();
-      if(today.n>=LIMITS.perDay)return json({error:'You have reached today’s submission limit. Please try again tomorrow.'},429);
-      const open=await env.DB.prepare("SELECT COUNT(*) n, COALESCE(SUM(byte_count),0) bytes FROM submissions WHERE status IN ('uploading','pending','approved')").first();
-      if(open.n>=LIMITS.openSubmissions||open.bytes+meta.byte_count>LIMITS.stagingBytes)
-        return json({error:'The review queue is full right now. Please try again in a few days.'},503);
-      const id=crypto.randomUUID(), token=randomHex(32);
-      await env.DB.prepare(`INSERT INTO submissions(id,author_name,author_email,author_url,title,category,tags,description,ai_tools,kind,extension,content_type,byte_count,sha256,pixel_width,pixel_height,palette,upload_token_hash,rights_confirmed_at,ip_hash,focus_x,focus_y,agreement_version,artist_id)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,meta.author_name,meta.author_email,meta.author_url,meta.title,meta.category,JSON.stringify(meta.tags),meta.description,meta.ai_tools,
-        meta.kind,meta.extension,meta.content_type,meta.byte_count,meta.sha256,meta.pixel_width,meta.pixel_height,JSON.stringify(meta.palette),await hash(token),now(),ipHash,meta.focus_x,meta.focus_y,AGREEMENT_VERSION,artist?.id||(await env.DB.prepare('SELECT id FROM artists WHERE email=?').bind(meta.author_email).first())?.id||'').run();
-      const upload=await env.SUBMISSIONS.createMultipartUpload(uploadKey(id),{httpMetadata:{contentType:meta.content_type}});
-      await env.DB.prepare('UPDATE submissions SET upload_id=? WHERE id=?').bind(upload.uploadId,id).run();
-      return json({id,token,partSize:LIMITS.partSize,parts:partCount(meta.byte_count)},201);
-    }
-    const match=route.match(/^submissions\/([0-9a-f-]{36})\/(file|thumbnail|complete)$/);
-    if(!match)return json({error:'Not found'},404);
-    const [,id,action]=match, row=await authorized(request,env,id);
-    if(!row)return json({error:'This upload has expired. Reload the page and start again.'},403);
-    if(request.method==='PUT'&&action==='file'){
-      const n=Number(url.searchParams.get('part')), total=partCount(row.byte_count);
-      if(!Number.isInteger(n)||n<1||n>total)return json({error:'Invalid file part.'},400);
-      if(Number(request.headers.get('content-length'))!==partLength(row.byte_count,n)||!request.body)return json({error:'The file part has the wrong size.'},400);
-      const part=await env.SUBMISSIONS.resumeMultipartUpload(uploadKey(id),row.upload_id).uploadPart(n,request.body);
-      const parts=JSON.parse(row.parts).filter(p=>p.partNumber!==n).concat({partNumber:part.partNumber,etag:part.etag});
-      await env.DB.prepare('UPDATE submissions SET parts=? WHERE id=?').bind(JSON.stringify(parts),id).run();
-      return json({received:n,of:total});
-    }
-    if(request.method==='PUT'&&action==='thumbnail'){
-      const bytes=new Uint8Array(await request.arrayBuffer());
-      if(bytes.length<100||bytes.length>LIMITS.maxThumbnail||!signatureMatches('jpg',bytes))return json({error:'The preview image is invalid.'},400);
-      await env.SUBMISSIONS.put(thumbKey(id),bytes,{httpMetadata:{contentType:'image/jpeg'}});
-      await env.DB.prepare('UPDATE submissions SET thumbnail_received=1 WHERE id=?').bind(id).run();
-      return json({received:true});
-    }
-    if(request.method==='POST'&&action==='complete'){
-      const parts=JSON.parse(row.parts).sort((x,y)=>x.partNumber-y.partNumber);
-      if(!row.thumbnail_received||parts.length!==partCount(row.byte_count))return json({error:'The upload is not complete yet.'},400);
-      const discard=async message=>{
-        await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id),uploadKey(id),sceneKey(id)]);
-        await env.DB.prepare('DELETE FROM submissions WHERE id=?').bind(id).run();
-        return json({error:message},400);
-      };
-      try{await env.SUBMISSIONS.resumeMultipartUpload(uploadKey(id),row.upload_id).complete(parts);}
-      catch{return discard('The upload could not be assembled. Please try again.');}
-      // R2 checks the whole file against the author's SHA-256 while copying it (no Worker CPU used).
-      try{const assembled=await env.SUBMISSIONS.get(uploadKey(id));
-        await env.SUBMISSIONS.put(fileKey(id),assembled.body,{sha256:row.sha256,httpMetadata:{contentType:row.content_type}});}
-      catch{return discard('The file was damaged during upload. Please try again.');}
-      await env.SUBMISSIONS.delete(uploadKey(id));
-      const head=await env.SUBMISSIONS.get(fileKey(id),{range:{offset:0,length:16}});
-      const bytes=head?new Uint8Array(await head.arrayBuffer()):new Uint8Array();
-      if(!head||head.size!==row.byte_count||!signatureMatches(row.extension,bytes))return discard('The file does not look like a valid image or video.');
-      if(row.extension==='aetherscene'){
-        try{await checkStoredScene(env,id,row);}
-        catch(error){return discard(error instanceof Invalid?error.message:'The scene could not be checked. Please export it again.');}
-      }
-      const received=await sendEmail(env,{to:row.author_email,...templates.received(row)});
-      await env.DB.prepare("UPDATE submissions SET status='pending',file_received=1,submitted_at=?,received_email=?,upload_token_hash='' WHERE id=?").bind(now(),received,id).run();
-      if(env.ADMIN_EMAIL)await sendEmail(env,{to:env.ADMIN_EMAIL,...templates.adminNotice(row)});
-      return json({status:'pending',email:received==='sent'});
-    }
-    return json({error:'Not found'},404);
-  }catch(error){
-    if(error instanceof Invalid)return json({error:error.message},400);
-    if(['JSON required','Body too large','Body required'].includes(error.message))return json({error:error.message},400);
-    throw error;
+  // A 2 GB file is 40 parts, so parts have their own, higher limit.
+  const sendingPart=request.method==='PUT'&&route.endsWith('/file');
+  if(!await limited(request,env,sendingPart?'upload-part':'submit',sendingPart?150:20))return json({error:'Too many requests. Try again in a minute.'},429);
+  if(request.method==='POST'&&route==='submissions'){
+    const b=await body(request,8192), artist=await sessionArtist(request,env);
+    if(artist){
+      // From the artist's account: name, email and website come from their profile.
+      if(artist.status==='blocked')return json({error:'This account can’t send new work. Write to contact@aetherart.app if you think this is a mistake.'},403);
+      if(!artist.name)return json({error:'Add your artist name on your profile first.'},400);
+      Object.assign(b,{authorName:artist.name,authorEmail:artist.email,authorURL:artist.website||''});
+    }else if(!await openFormOn(env))return json({error:'Log in to your artist account to send work.'},401);
+    const meta=validateMetadata(b);
+    if(!artist&&(await env.DB.prepare('SELECT status FROM artists WHERE email=?').bind(meta.author_email).first())?.status==='blocked')
+      return json({error:'We can’t accept work from this address. Write to contact@aetherart.app if you think this is a mistake.'},403);
+    const ipHash=await hash(`${env.RATE_LIMIT_SALT}:submitter:${visitor(request)}`);
+    await cleanupAbandoned(env);
+    const today=await env.DB.prepare("SELECT COUNT(*) n FROM submissions WHERE (ip_hash=? OR (artist_id!='' AND artist_id=?)) AND created_at > datetime('now','-1 day')").bind(ipHash,artist?.id||'').first();
+    if(today.n>=LIMITS.perDay)return json({error:'You have reached today’s submission limit. Please try again tomorrow.'},429);
+    const open=await staged(env);
+    if(open.n>=LIMITS.openSubmissions||open.bytes+meta.byte_count>LIMITS.stagingBytes)
+      return json({error:'The review queue is full right now. Please try again in a few days.'},503);
+    const id=crypto.randomUUID(), token=randomHex(32);
+    // One statement checks the daily limit and adds the row, so requests sent together can't all pass.
+    const added=await env.DB.prepare(`INSERT INTO submissions(id,author_name,author_email,author_url,title,category,tags,description,ai_tools,kind,extension,content_type,byte_count,sha256,pixel_width,pixel_height,palette,upload_token_hash,rights_confirmed_at,ip_hash,focus_x,focus_y,agreement_version,artist_id)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+      WHERE (SELECT COUNT(*) FROM submissions WHERE ip_hash=? AND created_at > datetime('now','-1 day'))<?`).bind(id,meta.author_name,meta.author_email,meta.author_url,meta.title,meta.category,JSON.stringify(meta.tags),meta.description,meta.ai_tools,
+      meta.kind,meta.extension,meta.content_type,meta.byte_count,meta.sha256,meta.pixel_width,meta.pixel_height,JSON.stringify(meta.palette),await hash(token),now(),ipHash,meta.focus_x,meta.focus_y,AGREEMENT_VERSION,
+      // Only work sent while logged in belongs to an account: the quick form's email address is unproven.
+      artist?.id||'',ipHash,LIMITS.perDay).run();
+    if(!added.meta.changes)return json({error:'You have reached today’s submission limit. Please try again tomorrow.'},429);
+    const upload=await env.SUBMISSIONS.createMultipartUpload(uploadKey(id),{httpMetadata:{contentType:meta.content_type}});
+    await env.DB.prepare('UPDATE submissions SET upload_id=? WHERE id=?').bind(upload.uploadId,id).run();
+    return json({id,token,partSize:LIMITS.partSize,parts:partCount(meta.byte_count)},201);
   }
+  const match=route.match(/^submissions\/([0-9a-f-]{36})\/(file|thumbnail|complete)$/);
+  if(!match)return json({error:'Not found'},404);
+  const [,id,action]=match, row=await authorized(request,env,id);
+  if(!row)return json({error:'This upload has expired. Reload the page and start again.'},403);
+  if(request.method==='PUT'&&action==='file'){
+    const n=Number(url.searchParams.get('part')), total=partCount(row.byte_count);
+    if(!Number.isInteger(n)||n<1||n>total)return json({error:'Invalid file part.'},400);
+    if(Number(request.headers.get('content-length'))!==partLength(row.byte_count,n)||!request.body)return json({error:'The file part has the wrong size.'},400);
+    if(JSON.parse(row.parts).length>=total*4)return json({error:'This upload was retried too often. Reload the page and start again.'},429);
+    const mine=Math.min(row.byte_count,new Set([...latestParts(row.parts).map(p=>p.partNumber),n]).size*LIMITS.partSize);
+    if((await staged(env,id)).bytes+mine>LIMITS.stagingBytes)return json({error:'The review queue is full right now. Please try again in a few days.'},503);
+    const part=await env.SUBMISSIONS.resumeMultipartUpload(uploadKey(id),row.upload_id).uploadPart(n,request.body);
+    // Added in the database itself, so two parts arriving together are both kept. The latest copy of a part wins.
+    await env.DB.prepare("UPDATE submissions SET parts=json_insert(parts,'$[#]',json(?)) WHERE id=?").bind(JSON.stringify({partNumber:part.partNumber,etag:part.etag}),id).run();
+    return json({received:n,of:total});
+  }
+  if(request.method==='PUT'&&action==='thumbnail'){
+    const bytes=await readBytes(request,LIMITS.maxThumbnail).catch(()=>new Uint8Array());
+    if(bytes.length<100||!signatureMatches('jpg',bytes))return json({error:'The preview image is invalid.'},400);
+    await env.SUBMISSIONS.put(thumbKey(id),bytes,{httpMetadata:{contentType:'image/jpeg'}});
+    await env.DB.prepare('UPDATE submissions SET thumbnail_received=1 WHERE id=?').bind(id).run();
+    return json({received:true});
+  }
+  if(request.method==='POST'&&action==='complete'){
+    const parts=latestParts(row.parts);
+    if(!row.thumbnail_received||parts.length!==partCount(row.byte_count))return json({error:'The upload is not complete yet.'},400);
+    // Using up the token first means a second "complete" sent at the same moment can't disturb this one.
+    const claimed=await env.DB.prepare("UPDATE submissions SET upload_token_hash='' WHERE id=? AND status='uploading' AND upload_token_hash=?").bind(id,row.upload_token_hash).run();
+    if(!claimed.meta.changes)return json({error:'This upload is already being finished.'},403);
+    const discard=async message=>{
+      await env.SUBMISSIONS.delete([fileKey(id),thumbKey(id),uploadKey(id),sceneKey(id)]);
+      await env.DB.prepare('DELETE FROM submissions WHERE id=?').bind(id).run();
+      return json({error:message},400);
+    };
+    try{await env.SUBMISSIONS.resumeMultipartUpload(uploadKey(id),row.upload_id).complete(parts);}
+    catch{return discard('The upload could not be assembled. Please try again.');}
+    // R2 checks the whole file against the author's SHA-256 while copying it (no Worker CPU used).
+    try{const assembled=await env.SUBMISSIONS.get(uploadKey(id));
+      await env.SUBMISSIONS.put(fileKey(id),assembled.body,{sha256:row.sha256,httpMetadata:{contentType:row.content_type}});}
+    catch{return discard('The file was damaged during upload. Please try again.');}
+    await env.SUBMISSIONS.delete(uploadKey(id));
+    const head=await env.SUBMISSIONS.get(fileKey(id),{range:{offset:0,length:16}});
+    const bytes=head?new Uint8Array(await head.arrayBuffer()):new Uint8Array();
+    if(!head||head.size!==row.byte_count||!signatureMatches(row.extension,bytes))return discard('The file does not look like a valid image or video.');
+    if(row.extension==='aetherscene'){
+      try{await checkStoredScene(env,id,row);}
+      catch(error){return discard(error instanceof BadRequest?error.message:'The scene could not be checked. Please export it again.');}
+    }
+    // Fails if the artist closed their account, or was blocked, while the file was on its way.
+    const kept=await env.DB.prepare("UPDATE submissions SET status='pending',file_received=1,submitted_at=? WHERE id=? AND status='uploading' AND (artist_id='' OR artist_id IN (SELECT id FROM artists WHERE status='active'))").bind(now(),id).run();
+    if(!kept.meta.changes)return discard('This upload has expired. Reload the page and start again.');
+    const received=await sendEmail(env,{to:row.author_email,...(row.artist_id?templates.received(row):templates.receivedUnverified(row))});
+    await env.DB.prepare('UPDATE submissions SET received_email=? WHERE id=?').bind(received,id).run();
+    if(env.ADMIN_EMAIL)await sendEmail(env,{to:env.ADMIN_EMAIL,...templates.adminNotice(row)});
+    return json({status:'pending',email:received==='sent'});
+  }
+  return json({error:'Not found'},404);
 }
 
 // ---------- Publishing ----------
@@ -343,10 +360,19 @@ async function copyObject(from,fromKey,to,toKey,options={}){
   await to.put(toKey,object.body,{httpMetadata:object.httpMetadata,...options});
 }
 
-// Keeps the previous manifest so any change can be rolled back by copying it back.
-async function writeCatalog(env,previousText,catalog){
-  await env.CATALOG.put(`catalog-backups/catalog-${new Date().toISOString().replace(/[:.]/g,'-')}.json`,previousText,{httpMetadata:{contentType:'application/json'}});
-  await env.CATALOG.put(CATALOG_KEY,JSON.stringify(catalog,null,1),{httpMetadata:{contentType:'application/json',cacheControl:'public, max-age=60'}});
+// Every change to catalog.json goes through here. `change` gets the current catalog, edits it and
+// returns a result (null: leave it as it is). The write only succeeds if nobody else changed the file
+// since it was read; otherwise the change is applied again to the newer catalog, so no edit is lost.
+// The previous manifest is kept, so any change can be rolled back by copying it back.
+async function updateCatalog(env,change){
+  for(let attempt=0;attempt<5;attempt++){
+    const {text,catalog,etag}=await readCatalog(env), result=change(catalog);
+    if(result===null)return null;
+    await env.CATALOG.put(`catalog-backups/catalog-${new Date().toISOString().replace(/[:.]/g,'-')}.json`,text,{httpMetadata:{contentType:'application/json'}});
+    const written=await env.CATALOG.put(CATALOG_KEY,JSON.stringify(catalog,null,1),{httpMetadata:{contentType:'application/json',cacheControl:'public, max-age=60'},...(etag?{onlyIf:{etagMatches:etag}}:{})});
+    if(written!==null)return result;
+  }
+  throw new Error('The catalog is being changed by someone else. Please try again.');
 }
 async function readCatalog(env){
   if(!env.CATALOG)throw new Error('The public storage bucket is not connected.');
@@ -354,63 +380,77 @@ async function readCatalog(env){
   if(!current)throw new Error('catalog.json was not found in the public bucket.');
   const text=await current.text(), catalog=JSON.parse(text);
   if(catalog.version!==3||!Array.isArray(catalog.wallpapers))throw new Error('catalog.json has an unexpected format.');
-  return {text,catalog};
+  return {text,catalog,etag:current.etag};
 }
 
 // The owner marks (or clears) the subject of a wallpaper already in the catalog, from the
 // Observatory's Library. Only that entry's focusPoint changes; the old catalog is backed up first.
 export async function setCatalogFocus(env,wallpaperID,point){
   const focus=cleanFocus(point);
-  const {text,catalog}=await readCatalog(env);
-  const entry=catalog.wallpapers.find(w=>typeof w.id==='string'&&w.id.toLowerCase()===String(wallpaperID).toLowerCase());
-  if(!entry)return null;
-  const same=focus?entry.focusPoint?.x===focus.x&&entry.focusPoint?.y===focus.y:entry.focusPoint===undefined;
-  if(same)return {focusPoint:focus,changed:false};
-  const updated={...entry};
-  if(focus)updated.focusPoint=focus;else delete updated.focusPoint;
-  if(!validateEntry(updated))fail('This wallpaper’s catalog entry did not pass the catalog check, so nothing was changed.');
-  catalog.wallpapers=catalog.wallpapers.map(w=>w===entry?updated:w);
-  await writeCatalog(env,text,catalog);
-  return {focusPoint:focus,changed:true};
+  let found=false;
+  const changed=await updateCatalog(env,catalog=>{
+    const entry=catalog.wallpapers.find(w=>typeof w.id==='string'&&w.id.toLowerCase()===String(wallpaperID).toLowerCase());
+    found=Boolean(entry);
+    if(!entry||(focus?entry.focusPoint?.x===focus.x&&entry.focusPoint?.y===focus.y:entry.focusPoint===undefined))return null;
+    const updated={...entry};
+    if(focus)updated.focusPoint=focus;else delete updated.focusPoint;
+    if(!validateEntry(updated))fail('This wallpaper’s catalog entry did not pass the catalog check, so nothing was changed.');
+    catalog.wallpapers=catalog.wallpapers.map(w=>w===entry?updated:w);
+    return true;
+  });
+  return found?{focusPoint:focus,changed:Boolean(changed)}:null;
 }
 
+// True when another request finished publishing this work in the meantime (its staged files are gone).
+const published=async(env,id)=>(await env.DB.prepare('SELECT status FROM submissions WHERE id=?').bind(id).first())?.status==='published';
 // Publishes approved submissions into catalog.json, oldest first, a batch per request.
 export async function publishApproved(env){
   if(!env.CATALOG)throw new Error('The public storage bucket is not connected.');
   const rows=(await env.DB.prepare("SELECT * FROM submissions WHERE status='approved' ORDER BY decided_at LIMIT ?").bind(LIMITS.batch).all()).results;
   if(!rows.length)return {published:0,remaining:0};
-  const {text,catalog}=await readCatalog(env);
-  const done=[];
-  for(const row of rows){
-    if(catalog.wallpapers.length>=LIMITS.catalogEntries)break;
-    const wallpaperID=row.wallpaper_id||crypto.randomUUID().toUpperCase();
+  const room=LIMITS.catalogEntries-(await readCatalog(env)).catalog.wallpapers.length;
+  if(room<=0)return {published:0,remaining:rows.length,error:'The catalog is full (1,000 wallpapers).'};
+  const ready=[];
+  for(const row of rows.slice(0,room)){
+    // The ID is settled in the database first, so publishing twice at once, or again after a crash, can't add the work twice.
+    await env.DB.prepare("UPDATE submissions SET wallpaper_id=? WHERE id=? AND wallpaper_id=''").bind(crypto.randomUUID().toUpperCase(),row.id).run();
+    const wallpaperID=(await env.DB.prepare('SELECT wallpaper_id FROM submissions WHERE id=?').bind(row.id).first()).wallpaper_id;
     const scene=row.extension==='aetherscene'?await storedScene(env,row.id):null;
-    if(row.extension==='aetherscene'&&!scene)throw new Error(`“${row.title}” is missing its checked scene settings and was not published.`);
+    if(row.extension==='aetherscene'&&!scene){if(await published(env,row.id))continue;throw new Error(`“${row.title}” is missing its checked scene settings and was not published.`);}
     const entry=catalogEntry(row,wallpaperID,crypto.randomUUID().toUpperCase(),ASSET_BASE,scene);
     if(!validateEntry(entry))throw new Error(`“${row.title}” failed the catalog check and was not published.`);
     const path=u=>new URL(u).pathname.slice(1);
     if(scene){
       // Copy only the picture or video out of the package; R2 checks its SHA-256 on the way.
       const part=await env.SUBMISSIONS.get(fileKey(row.id),{range:{offset:scene.media.offset,length:scene.media.length}});
-      if(!part)throw new Error(`Missing staged file for “${row.title}”`);
+      if(!part){if(await published(env,row.id))continue;throw new Error(`Missing staged file for “${row.title}”`);}
       await env.CATALOG.put(path(entry.remoteAsset.url),part.body,{sha256:scene.media.sha256,httpMetadata:{contentType:scene.media.contentType}});
     }else{
-      await copyObject(env.SUBMISSIONS,fileKey(row.id),env.CATALOG,path(entry.remoteAsset.url),{sha256:row.sha256});
+      try{await copyObject(env.SUBMISSIONS,fileKey(row.id),env.CATALOG,path(entry.remoteAsset.url),{sha256:row.sha256});}
+      catch(error){if(await published(env,row.id))continue;throw error;}
     }
-    await copyObject(env.SUBMISSIONS,thumbKey(row.id),env.CATALOG,path(entry.remoteAsset.thumbnailURL));
-    catalog.wallpapers=catalog.wallpapers.filter(w=>w.id!==wallpaperID).concat(entry);
-    done.push({row,entry});
+    try{await copyObject(env.SUBMISSIONS,thumbKey(row.id),env.CATALOG,path(entry.remoteAsset.thumbnailURL));}
+    catch(error){if(await published(env,row.id))continue;throw error;}
+    ready.push({row,entry});
   }
-  if(!done.length)return {published:0,remaining:rows.length,error:'The catalog is full (1,000 wallpapers).'};
-  await writeCatalog(env,text,catalog);
-  for(const {row,entry} of done){
+  if(ready.length)await updateCatalog(env,catalog=>{
+    const present=new Set(catalog.wallpapers.map(w=>w.id)), added=ready.map(r=>r.entry).filter(e=>!present.has(e.id));
+    if(!added.length)return null;
+    if(catalog.wallpapers.length+added.length>LIMITS.catalogEntries)throw new Error('The catalog is full (1,000 wallpapers).');
+    catalog.wallpapers=catalog.wallpapers.concat(added);
+    return true;
+  });
+  let count=0;
+  for(const {row,entry} of ready){
+    const mine=await env.DB.prepare("UPDATE submissions SET status='published',published_at=?,public_url=? WHERE id=? AND status='approved'").bind(now(),entry.remoteAsset.url,row.id).run();
+    if(!mine.meta.changes)continue;
+    count++;
     const sent=await sendEmail(env,{to:row.author_email,...templates.live(row),image:entry.remoteAsset.thumbnailURL});
-    await env.DB.prepare("UPDATE submissions SET status='published',published_at=?,wallpaper_id=?,public_url=?,decision_email=? WHERE id=?")
-      .bind(now(),entry.id,entry.remoteAsset.url,sent,row.id).run();
+    await env.DB.prepare('UPDATE submissions SET decision_email=? WHERE id=?').bind(sent,row.id).run();
     await env.SUBMISSIONS.delete([fileKey(row.id),thumbKey(row.id),sceneKey(row.id)]);
   }
   const left=await env.DB.prepare("SELECT COUNT(*) n FROM submissions WHERE status='approved'").first();
-  return {published:done.length,remaining:left.n};
+  return {published:count,remaining:left.n};
 }
 
 // ---------- Taking a wallpaper down ----------
@@ -418,12 +458,14 @@ export async function publishApproved(env){
 // for new downloads. Artist files under community/ are deleted too; Aether's own files are kept.
 // A linked submission becomes 'withdrawn' with its published date kept, which reads as "Removed".
 export async function removeFromCatalog(env,wallpaperID,{reason='',notify=false}={}){
-  const {text,catalog}=await readCatalog(env);
   const id=String(wallpaperID).toLowerCase();
-  const entry=catalog.wallpapers.find(w=>typeof w.id==='string'&&w.id.toLowerCase()===id);
+  const entry=await updateCatalog(env,catalog=>{
+    const found=catalog.wallpapers.find(w=>typeof w.id==='string'&&w.id.toLowerCase()===id);
+    if(!found)return null;
+    catalog.wallpapers=catalog.wallpapers.filter(w=>w!==found);
+    return found;
+  });
   if(!entry)return null;
-  catalog.wallpapers=catalog.wallpapers.filter(w=>w!==entry);
-  await writeCatalog(env,text,catalog);
   const path=u=>{try{return new URL(u).pathname.slice(1);}catch{return '';}};
   const files=[path(entry.remoteAsset?.url||''),path(entry.remoteAsset?.thumbnailURL||'')].filter(k=>k.startsWith('community/'));
   if(files.length)await env.CATALOG.delete(files);
@@ -486,7 +528,7 @@ const publicRow=r=>({id:r.id,status:r.status,authorName:r.author_name,authorEmai
   category:r.category,tags:JSON.parse(r.tags),description:r.description,aiTools:r.ai_tools,rightsConfirmedAt:r.rights_confirmed_at,agreementVersion:r.agreement_version,kind:r.kind,extension:r.extension,byteCount:r.byte_count,
   pixelWidth:r.pixel_width,pixelHeight:r.pixel_height,refusalReason:r.refusal_reason,wallpaperID:r.wallpaper_id,
   focusPoint:r.focus_x!=null&&r.focus_y!=null?{x:r.focus_x,y:r.focus_y}:null,
-  removed:r.status==='withdrawn'&&Boolean(r.published_at),receivedEmail:r.received_email,decisionEmail:r.decision_email,submittedAt:r.submitted_at,decidedAt:r.decided_at,publishedAt:r.published_at});
+  fromAccount:Boolean(r.artist_id),removed:r.status==='withdrawn'&&Boolean(r.published_at),receivedEmail:r.received_email,decisionEmail:r.decision_email,submittedAt:r.submitted_at,decidedAt:r.decided_at,publishedAt:r.published_at});
 
 function rangeOf(request,size){
   const m=(request.headers.get('range')||'').match(/^bytes=(\d*)-(\d*)$/);
@@ -520,16 +562,19 @@ async function media(request,env,row,which){
     if(range)return new Response(object.body,{status:206,headers:{...headers,'Content-Length':String(range.length),'Content-Range':`bytes ${range.offset}-${range.offset+range.length-1}/${m.length}`}});
     return new Response(object.body,{headers:{...headers,'Content-Length':String(m.length)}});
   }
-  const bucket=row.status==='published'?env.CATALOG:env.SUBMISSIONS;
+  // A published scene is only its picture or video, so its type and size differ from the package's.
+  const live=row.status==='published', bucket=live?env.CATALOG:env.SUBMISSIONS;
+  const type=live?FORMATS[row.public_url.split('.').pop().toLowerCase()]?.type||row.content_type:row.content_type;
   const key=row.status==='published'?new URL(which==='file'?row.public_url:row.public_url.replace(/\.[a-z0-9]+$/,'-preview.jpg')).pathname.slice(1)
     :(which==='file'?fileKey(row.id):thumbKey(row.id));
+  const size=live&&row.extension==='aetherscene'&&which==='file'?(await bucket.get(key,{range:{offset:0,length:1}}))?.size||0:row.byte_count;
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Accept-Ranges':'bytes',
-    'Content-Type':which==='file'?row.content_type:'image/jpeg','Content-Security-Policy':"default-src 'none'; sandbox"};
-  const range=which==='file'?rangeOf(request,row.byte_count):null;
+    'Content-Type':which==='file'?type:'image/jpeg','Content-Security-Policy':"default-src 'none'; sandbox"};
+  const range=which==='file'?rangeOf(request,size):null;
   const object=await bucket.get(key,range?{range}:{});
   if(!object)return json({error:'File not found'},404);
   if(range)return new Response(object.body,{status:206,headers:{...headers,'Content-Length':String(range.length),
-    'Content-Range':`bytes ${range.offset}-${range.offset+range.length-1}/${row.byte_count}`}});
+    'Content-Range':`bytes ${range.offset}-${range.offset+range.length-1}/${size}`}});
   return new Response(object.body,{headers:{...headers,'Content-Length':String(object.size)}});
 }
 
@@ -602,7 +647,7 @@ export async function adminSubmissions(request,env,route,url){
         title:b.title??row.title,category:b.category??row.category,tags:b.tags??JSON.parse(row.tags),description:b.description??row.description,
         extension:row.extension,sceneKind:row.kind,byteCount:row.byte_count,sha256:row.sha256,pixelWidth:row.pixel_width,pixelHeight:row.pixel_height,
         palette:JSON.parse(row.palette),aiTools:row.ai_tools,rights:true,agreement:AGREEMENT_VERSION}); // re-checks the edited fields only; the accepted agreement is never changed
-      await env.DB.prepare('UPDATE submissions SET author_name=?,title=?,category=?,tags=?,description=? WHERE id=?')
+      await env.DB.prepare("UPDATE submissions SET author_name=?,title=?,category=?,tags=?,description=? WHERE id=? AND status='pending'")
         .bind(edited.author_name,edited.title,edited.category,JSON.stringify(edited.tags),edited.description,id).run();
       // The reviewer can move or clear the artist's focus point; leaving the key out keeps it.
       if('focusPoint' in b){const focus=cleanFocus(b.focusPoint);
@@ -610,7 +655,8 @@ export async function adminSubmissions(request,env,route,url){
       return json({updated:true});
     }
     if(request.method==='POST'&&action==='approve'){
-      await env.DB.prepare("UPDATE submissions SET status='approved',decided_at=? WHERE id=? AND status='pending'").bind(now(),id).run();
+      const approved=await env.DB.prepare("UPDATE submissions SET status='approved',decided_at=? WHERE id=? AND status='pending'").bind(now(),id).run();
+      if(!approved.meta.changes)return json({error:'This submission was withdrawn or reviewed a moment ago.'},409);
       if(!await publishingOn(env))return json({status:'approved',waiting:true});
       const result=await publishApproved(env);
       return json({status:'published',...result});
@@ -618,15 +664,17 @@ export async function adminSubmissions(request,env,route,url){
     if(request.method==='POST'&&action==='refuse'){
       const b=await body(request,16384), reason=typeof b.reason==='string'?b.reason.trim():'';
       if(reason.length<5||reason.length>2000)return json({error:'Write a reason between 5 and 2,000 characters.'},400);
+      const refused=await env.DB.prepare("UPDATE submissions SET status='refused',refusal_reason=?,decided_at=? WHERE id=? AND status='pending'").bind(reason,now(),id).run();
+      if(!refused.meta.changes)return json({error:'This submission was withdrawn or reviewed a moment ago.'},409);
       const sent=await sendEmail(env,{to:row.author_email,...templates.refused(row,reason)});
+      await env.DB.prepare('UPDATE submissions SET decision_email=? WHERE id=?').bind(sent,id).run();
       await env.SUBMISSIONS?.delete([fileKey(id),thumbKey(id),sceneKey(id)]);
-      await env.DB.prepare("UPDATE submissions SET status='refused',refusal_reason=?,decided_at=?,decision_email=? WHERE id=?").bind(reason,now(),sent,id).run();
       return json({status:'refused',email:sent});
     }
     return json({error:'Not found'},404);
   }catch(error){
-    if(error instanceof Invalid)return json({error:error.message},400);
-    if(['JSON required','Body too large','Body required'].includes(error.message))return json({error:error.message},400);
+    if(error instanceof BadRequest)return json({error:error.message},400);
+    console.error(route,error);
     return json({error:error.message||'Publishing failed.'},500);
   }
 }

@@ -100,7 +100,7 @@ test('full flow: submit, email, approve while publishing is off, turn on, entry 
     const file=png(4096);const s=await submit(h,file);
     const done=await s.complete();assert.equal(done.status,200);assert.equal((await done.json()).email,true);
     assert.deepEqual(h.emails.map(e=>e.to[0]),['lina@example.com','contact@aetherart.app']);
-    assert.match(h.emails[0].subject,/we’ve got “Quiet Harbour”/);
+    assert.match(h.emails[0].subject,/sent with your email address/,'the quick form’s address is unproven');
     assert.equal((await h.call(`submissions/${s.id}/complete`,'POST',{},{'X-Upload-Token':s.token})).status,403,'token is single-use');
 
     let list=await (await h.adminCall('admin/submissions')).json();
@@ -459,7 +459,7 @@ test('artist accounts: work sent while logged in is credited from the profile; t
     const token='c'.repeat(64), id='a'.repeat(32);
     h.env.DB.sql.prepare("INSERT INTO artists(id,email,name,website) VALUES(?,?,?,?)").run(id,'mira@example.com','Mira Sol','https://mira.example');
     h.env.DB.sql.prepare("INSERT INTO artist_sessions(token_hash,email,expires_at) VALUES(?,?,datetime('now','+1 day'))").run(sha(token),'mira@example.com');
-    const cookie={Cookie:`aether_artist=${token}`};
+    const cookie={Cookie:`__Host-aether_artist=${token}`};
     let status=await (await h.call('submissions/status','GET',undefined,cookie)).json();
     assert.deepEqual(status,{open:true,openForm:true,signedIn:true,needsProfile:false});
     const file=png(4300);

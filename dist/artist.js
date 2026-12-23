@@ -31,6 +31,7 @@ for(const b of document.querySelectorAll('.auth-tabs button'))b.addEventListener
 async function sendCode(email){
   const r=await post('sign-in',{email});
   if(!r.ok)throw new Error(r.data.error||'Something went wrong. Please try again.');
+  return r.data.busy?'We’re sending a lot of codes today. If yours doesn’t arrive within a few minutes, try again tomorrow or write to contact@aetherart.app.':'';
 }
 $('email-form').addEventListener('submit',async e=>{
   e.preventDefault();
@@ -38,9 +39,9 @@ $('email-form').addEventListener('submit',async e=>{
   if(!validEmail(email))return status('email-status','Enter a valid email address.',true);
   send.disabled=true;send.textContent='Sending…';
   try{
-    await sendCode(email);pendingEmail=email;
+    const note=await sendCode(email);pendingEmail=email;
     $('code-email').textContent=email;$('email-form').hidden=true;$('code-form').hidden=false;
-    $('auth-code').value='';status('code-status','');$('auth-code').focus();
+    $('auth-code').value='';status('code-status',note);$('auth-code').focus();
   }catch(err){status('email-status',err.message,true);}
   finally{send.disabled=false;send.textContent='Email Me a Code';}
 });
@@ -56,7 +57,7 @@ $('code-form').addEventListener('submit',async e=>{
 });
 $('code-back').addEventListener('click',()=>{$('code-form').hidden=true;$('email-form').hidden=false;$('auth-email').focus();});
 $('code-again').addEventListener('click',async()=>{
-  try{await sendCode(pendingEmail);status('code-status','A new code is on its way. Use the newest one.');}
+  try{status('code-status',await sendCode(pendingEmail)||'A new code is on its way. Use the newest one.');}
   catch(err){status('code-status',err.message,true);}
 });
 
@@ -245,7 +246,7 @@ $('email-change').addEventListener('submit',async e=>{
   const r=await post('email',{email:newEmail});
   if(!r.ok)return status('email-change-status',r.data.error||'Could not send a code.',true);
   $('new-email-shown').textContent=newEmail;$('email-change').hidden=true;$('email-confirm').hidden=false;$('new-code').focus();
-  status('email-change-status',`We sent a code to ${newEmail}. Your email changes once you enter it.`);
+  status('email-change-status',`We sent a code to ${newEmail}, unless that address already has an account. Your email changes once you enter it.`);
 });
 $('email-confirm').addEventListener('submit',async e=>{
   e.preventDefault();
@@ -271,6 +272,11 @@ $('notify-stats').addEventListener('change',async()=>{
 }
 $('signout').addEventListener('click',async()=>{
   await post('sign-out');me=null;setMode('login');show('welcome');status('email-status','You are logged out.');
+});
+$('signout-all').addEventListener('click',async()=>{
+  const r=await post('sign-out-everywhere');
+  if(!r.ok)return status('signout-all-status',r.data.error||'Could not log out. Try again.',true);
+  me=null;setMode('login');show('welcome');status('email-status','You are logged out on every device.');
 });
 document.addEventListener('aether:submitted',()=>refresh());
 

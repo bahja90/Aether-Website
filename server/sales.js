@@ -1,4 +1,5 @@
 // Optional official daily Apple sales reports. Credentials remain server-side.
+import {productID} from './apple.js';
 export async function sales(env) {
   const required=['ASC_ISSUER_ID','ASC_KEY_ID','ASC_PRIVATE_KEY','ASC_VENDOR_NUMBER'];
   if(required.some(k=>!env[k])) return {status:'not_connected',message:'Connect App Store Connect Sales and Trends to show verified daily sales.'};
@@ -24,7 +25,7 @@ export async function sales(env) {
   const index=name=>headers.indexOf(name);
   if(['SKU','Units','Developer Proceeds','Currency of Proceeds'].some(k=>index(k)<0))throw new Error('Unexpected Apple report format');
   let units=0;const proceeds={};
-  for(const line of lines){const row=line.split('\t');if(row[index('SKU')]!=='com.bahja90.aether.removeWatermark')continue;
+  for(const line of lines){const row=line.split('\t');if(row[index('SKU')]!==productID(env))continue;
     const quantity=Number(row[index('Units')]),amount=Number(row[index('Developer Proceeds')]),currency=row[index('Currency of Proceeds')];
     if(!Number.isFinite(quantity)||!Number.isFinite(amount)||!/^[A-Z]{3}$/.test(currency))throw new Error('Invalid Apple sales row');
     units+=quantity;proceeds[currency]=(proceeds[currency]||0)+quantity*amount;

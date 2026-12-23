@@ -32,7 +32,7 @@ const SCENE_MAGIC='AETHERSCENE1';
 // Up to 2 GB (owner's decision, 5 December 2026): Aether 0.56 and later accept 2 GiB catalog assets
 // (RemoteWallpaperCatalog.maximumAssetBytes). 2,000 MiB stays just below that.
 // The Artist Agreement (dist/artist-agreement.html) the form asks artists to accept. Bump both together.
-export const AGREEMENT_VERSION='2026-12-11';
+export const AGREEMENT_VERSION='2026-12-23';
 export const LIMITS={minLong:3840,minShort:2160,maxBytes:2000*1024*1024,partSize:50*1024*1024,appMaxBytes:2*1024*1024*1024,maxThumbnail:2*1024*1024,stagingBytes:3*1024*1024*1024,openSubmissions:100,perDay:5,catalogEntries:1000,batch:10};
 // 0.54 trusts only r2.dev for assets; keep new entries there until 0.54 is retired (Packaging/R2_CATALOG.md in the app repo).
 export const ASSET_BASE='https://pub-d4eb33962237430cb93ba7ef5996bdda.r2.dev';

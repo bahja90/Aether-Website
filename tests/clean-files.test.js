@@ -173,3 +173,9 @@ test('only the owner can touch watermarked copies',async t=>{
   for(const [path,method] of [['admin/marked','GET'],['admin/marked/switch','POST'],[`admin/marked/catalog/${CATALOG_ID}/original`,'GET'],[`admin/marked/catalog/${CATALOG_ID}`,'POST'],[`admin/marked/catalog/${CATALOG_ID}/clean-up`,'POST']])
     assert.equal((await s.call(path,{method,payload:method==='POST'?{}:undefined})).status,403,path);
 });
+
+test('the mark is where the app expects it (Release066Tests checks the same numbers)',()=>{
+  const code=readFileSync(new URL('../dist/admin/mark.js',import.meta.url),'utf8').match(/export (function markRect[\s\S]*?\n\})/)[1];
+  const r=new Function(`${code};return markRect;`)()(5504,3072);
+  for(const [key,value] of Object.entries({x:440.32,y:2503.36,width:1238.4,height:261.44}))assert.ok(Math.abs(r[key]-value)<0.01,`${key} ${r[key]}`);
+});

@@ -4,7 +4,7 @@
 // codes, links and sessions are stored only as SHA-256 hashes. Migration 0008 adds the tables.
 import {json,hash,sameHash,randomHex,limited,countUp,counted,body,readBytes,plainText,hasLink,BadRequest,DAY} from './util.js';
 import {sendEmail,templates,SIGNATURE} from './email.js';
-import {fileKey,thumbKey,sceneKey,uploadKey,removeFromCatalog} from './submissions.js';
+import {stagedKeys,thumbKey,uploadKey,removeFromCatalog} from './submissions.js';
 import {downloadTotals,weeklyDownloads} from './downloads.js';
 
 // __Host- cookies can't be set or replaced by a subdomain or over plain http.
@@ -312,7 +312,7 @@ export async function artistPortal(request,env,route,url){
       // An upload in progress can't be finished any more; the daily clean-up would only find it as 'uploading'.
       if(s.status==='uploading'&&s.upload_id)try{await env.SUBMISSIONS?.resumeMultipartUpload(uploadKey(s.id),s.upload_id).abort();}catch{}
       await env.DB.prepare(s.status==='uploading'?'DELETE FROM submissions WHERE id=?':"UPDATE submissions SET status='withdrawn',decided_at=CURRENT_TIMESTAMP WHERE id=?").bind(s.id).run();
-      await env.SUBMISSIONS?.delete([fileKey(s.id),thumbKey(s.id),sceneKey(s.id)]);
+      await env.SUBMISSIONS?.delete(stagedKeys(s.id));
     }
     if(artist.avatar)await env.SUBMISSIONS?.delete(avatarKey(artist.id,artist.avatar));
     // Submission records stay: they hold the Artist Agreement each work was sent under.
@@ -332,7 +332,7 @@ export async function artistPortal(request,env,route,url){
     // The status decides who wins if the owner approves at the same moment; files go only after that.
     const done=row.status==='pending'?await env.DB.prepare("UPDATE submissions SET status='withdrawn',decided_at=? WHERE id=? AND status='pending'").bind(new Date().toISOString(),row.id).run():null;
     if(!done?.meta.changes)return json({error:'Only a submission that is still in review can be withdrawn.'},409);
-    await env.SUBMISSIONS?.delete([fileKey(row.id),thumbKey(row.id),sceneKey(row.id)]);
+    await env.SUBMISSIONS?.delete(stagedKeys(row.id));
     await sendEmail(env,{to:row.author_email,...templates.withdrawn(row)});
     return json({status:'withdrawn'});
   }

@@ -7,7 +7,7 @@
 <title>Aether Observatory</title>
 <link rel="icon" href="/assets/aether-monogram.png">
 <link rel="preload" href="/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/admin/admin.css?v=13"><link rel="stylesheet" href="/focus-picker.css?v=1">
+<link rel="stylesheet" href="/admin/admin.css?v=14"><link rel="stylesheet" href="/focus-picker.css?v=1">
 </head>
 <body>
 <header class="command">
@@ -94,6 +94,11 @@
           <p class="hint" id="insp-subject-hint"></p>
           <div id="insp-focus"></div>
         </section>
+        <section class="subject" id="insp-marked" aria-labelledby="insp-marked-title">
+          <h3 id="insp-marked-title">Watermarked copy</h3>
+          <p class="hint" id="insp-marked-hint"></p>
+          <div class="marked-actions"><button type="button" class="save" id="mark-make">Make it now</button><button type="button" class="save" id="mark-choose">Choose a file…</button></div>
+        </section>
         <dl class="facts" id="insp-facts"></dl>
         <p class="note" id="insp-note"></p>
         <div class="decision" id="decision">
@@ -125,6 +130,18 @@
         <option value="downloads">Most downloaded</option><option value="keeps">Most kept</option><option value="rating">Best rated</option><option value="title">Title</option>
       </select>
     </div>
+    <details class="protect" id="protect" hidden>
+      <summary><strong>Clean files</strong> <span id="protect-summary"></span></summary>
+      <p class="note">Everyone downloads a copy with the watermark inside the picture. The clean original is private and only goes to supporters. Nothing public changes before step 3.</p>
+      <div class="protect-steps">
+        <button type="button" id="protect-mark">1. Make copies of the stills</button>
+        <button type="button" id="protect-prepare">2. Store the originals privately</button>
+        <button type="button" id="protect-switch">3. Switch the catalog…</button>
+        <button type="button" id="protect-clean">4. Delete the public originals…</button>
+      </div>
+      <p class="note" id="protect-status" role="status"></p>
+      <ul class="protect-list" id="protect-videos"></ul>
+    </details>
     <ul class="tiles" id="tiles"></ul>
     <p class="note" id="download-note"></p>
   </section>
@@ -222,7 +239,15 @@
     <div class="dialog-actions"><button type="button" id="test-clear">Delete test files</button><button value="close" class="approve">Done</button></div>
   </form>
 </dialog>
+<dialog id="protect-dialog">
+  <form method="dialog">
+    <h3 id="protect-dialog-title"></h3>
+    <p id="protect-dialog-text"></p>
+    <div class="dialog-actions"><button value="cancel">Cancel</button><button value="confirm" class="refuse" id="protect-dialog-go"></button></div>
+  </form>
+</dialog>
+<input type="file" id="marked-file" accept="image/png,image/jpeg,image/webp,image/heic,video/mp4,video/quicktime,.m4v" hidden>
 <div class="toasts" id="toasts" aria-live="polite"></div>
-<script src="/admin/admin.js?v=15" defer></script>
+<script src="/admin/admin.js?v=16" defer></script>
 </body>
 </html>

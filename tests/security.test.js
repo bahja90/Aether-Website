@@ -101,7 +101,7 @@ test('sign-in codes cannot flood one inbox or use up the daily email allowance',
 test('asking for a removal again does not email the owner again',async t=>{
   const s=await site(t), cookie=await s.logIn('lina@example.com');
   await s.call('artist/profile',{method:'PUT',payload:{name:'Lina'},cookie});await s.admin('admin/settings/publishing','PUT',{value:'on'});
-  const {id}=await s.upload(png(400),{cookie});await s.admin(`admin/submissions/${id}/approve`,'POST',{});s.mail.length=0;
+  const {id}=await s.upload(png(400),{cookie});await s.approve(id);s.mail.length=0;
   for(let i=0;i<4;i++)assert.equal((await post(s,`artist/submissions/${id}/request-removal`,{},{cookie})).status,200);
   assert.equal(s.mail.length,1);
 });
@@ -110,7 +110,7 @@ test('artists who turned the numbers email off, and blocked ones, do not get it'
   for(const [i,name] of ['yes','no','blocked'].entries()){
     const cookie=await s.logIn(`${name}@example.com`,`192.0.2.${60+i}`);
     await s.call('artist/profile',{method:'PUT',payload:{name:`Artist ${name}`,notifyStats:name!=='no'},cookie});
-    const {id}=await s.upload(png(400+i),{cookie,ip:`192.0.2.${60+i}`});await s.admin(`admin/submissions/${id}/approve`,'POST',{});
+    const {id}=await s.upload(png(400+i),{cookie,ip:`192.0.2.${60+i}`});await s.approve(id);
   }
   s.sql.exec("UPDATE artists SET status='blocked' WHERE email='blocked@example.com'");s.mail.length=0;
   assert.equal((await (await s.admin('admin/artists/email','POST',{})).json()).sent,1);assert.equal(s.mail[0].to[0],'yes@example.com');
@@ -156,14 +156,14 @@ test('closing the account also stops an upload in progress',async t=>{
 });
 test('a name changed after approval is not published unreviewed',async t=>{
   const s=await site(t), cookie=await s.logIn('lina@example.com');await s.call('artist/profile',{method:'PUT',payload:{name:'Lina'},cookie});
-  const {id}=await s.upload(png(500),{cookie});await s.admin(`admin/submissions/${id}/approve`,'POST',{});
+  const {id}=await s.upload(png(500),{cookie});await s.approve(id);
   await s.call('artist/profile',{method:'PUT',payload:{name:'Aether Official'},cookie});
   await s.admin('admin/settings/publishing','PUT',{value:'on'});assert.equal((await s.catalog()).wallpapers.at(-1).author,'Lina');
 });
 test('approving several works at the same moment publishes each exactly once',async t=>{
   const s=await site(t);await s.admin('admin/settings/publishing','PUT',{value:'on'});const ids=[];
   for(let i=0;i<3;i++)ids.push((await s.upload(png(400+i),{extra:{title:`Work ${i}`}})).id);s.mail.length=0;
-  const results=await Promise.all(ids.map(id=>s.admin(`admin/submissions/${id}/approve`,'POST',{})));
+  const results=await Promise.all(ids.map(id=>s.approve(id)));
   assert.deepEqual(results.map(r=>r.status),[200,200,200]);
   assert.deepEqual((await s.catalog()).wallpapers.map(w=>w.title).sort(),['Violet Current','Work 0','Work 1','Work 2']);
   assert.equal(s.mail.length,3,'one email each');
@@ -171,7 +171,7 @@ test('approving several works at the same moment publishes each exactly once',as
 });
 test('withdrawing while the owner approves never publishes a missing file',async t=>{
   const s=await site(t), cookie=await s.logIn('lina@example.com');await s.call('artist/profile',{method:'PUT',payload:{name:'Lina'},cookie});
-  const {id}=await s.upload(png(500),{cookie});
+  const {id}=await s.upload(png(500),{cookie});await s.mark(id);
   const [w,a]=await Promise.all([post(s,`artist/submissions/${id}/withdraw`,{},{cookie}),s.admin(`admin/submissions/${id}/approve`,'POST',{})]);
   assert.deepEqual([w.status,a.status].sort(),[200,409]);
   const status=s.sql.prepare('SELECT status FROM submissions WHERE id=?').get(id).status;

@@ -55,3 +55,13 @@ The rules are in `docs/SECURITY.md`. No migration is needed. Artists who are log
 - **Artist page › Account › Your devices:** logs the artist out everywhere.
 - **Observatory › Review:** the large picture is the file the artist really sent. A warning appears if the browser can't show it or its size differs from what was declared. Work from the quick form is marked "not confirmed", because nobody proved the email address is theirs.
 - **Cloudflare dashboard:** add a rate limiting rule on `/api/`, and keep the Access policy on preview and old deployment addresses, since those keep running the code they were built from.
+
+## Clean files for supporters — 23 December 2026
+
+Background and reasons: `docs/ADR-0004-clean-files-for-supporters.md`. No new bucket and no new secret is needed: private originals live in `aether-submissions` under `originals/`.
+
+1. **Migration first:** apply `migrations/0009-clean-files.sql` to the production D1 (`aether-community`) before this deploys. Approving, publishing and the review list need its tables.
+2. **Publishing:** stills get their watermarked copy in the browser when you approve them. For a video, run `Packaging/mark-wallpaper.swift` from the app repository on the Mac and choose the result under "Watermarked copy" before approving.
+3. **Moving the existing catalog:** Observatory › Library › Clean files. Steps 1 and 2 change nothing public. Step 3 switches the live catalog (backed up to `catalog-backups/` first; until step 4, copying the backup back undoes it). Step 4 deletes the public originals and can't be undone. Afterwards purge the cache of `cdn.aetherart.app` (Cloudflare › Caching › Purge Everything), or cached originals stay reachable.
+4. **Refunds:** in App Store Connect › App Information, set the App Store Server Notifications URL (version 2, production and sandbox) to `https://aetherart.app/api/apple/notifications`.
+5. **Another app ID:** if the app is registered again under a new bundle or product ID, set the Pages variables `APP_BUNDLE_ID` and `APP_PRODUCT_ID`. Without them the current IDs count.

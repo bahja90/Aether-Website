@@ -82,3 +82,13 @@ const hidden=/[\u0000-\u001f\u007f-\u009f\u200b\u2028-\u202e\u2060-\u2069\ufeff\
 export const plainText=v=>!hidden.test(v);
 /** Names and titles appear in our emails and in the app, so they can't carry web addresses. */
 export const hasLink=v=>/:\/\/|\bwww\./i.test(v);
+
+// ---------- Files ----------
+/** The part of a file of `size` bytes that a Range header asks for; null means the whole file. */
+export function rangeOf(request,size){
+  const m=(request.headers.get('range')||'').match(/^bytes=(\d*)-(\d*)$/);
+  if(!m||(!m[1]&&!m[2]))return null;
+  let start=m[1]?Number(m[1]):Math.max(0,size-Number(m[2])), end=m[1]&&m[2]?Number(m[2]):size-1;
+  end=Math.min(end,size-1);
+  return start<=end?{offset:start,length:end-start+1}:null;
+}

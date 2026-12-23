@@ -4,10 +4,11 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {handle} from '../server/community.js';
+import {markCopy} from './harness.js';
 import {validateMetadata,validateEntry,catalogEntry,signatureMatches,LIMITS,parseSceneManifest,sanitizeScene,cleanFocus} from '../server/submissions.js';
 
 const originalFetch=globalThis.fetch;
-function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql','0008-artist-accounts.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+function db(){const sql=new DatabaseSync(':memory:');for(const f of ['0001-community.sql','0002-submissions.sql','0003-multipart-uploads.sql','0005-focus-point.sql','0006-artist-access.sql','0007-artist-agreement.sql','0008-artist-accounts.sql','0009-clean-files.sql'])sql.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
   return {sql,prepare(query){const st=sql.prepare(query);const api=args=>({async first(){return st.get(...args)||null;},async all(){return {results:st.all(...args)};},async run(){const r=st.run(...args);return {meta:{changes:r.changes}};}});return {bind:(...a)=>api(a),...api([])};}};}
 
 async function bytesOf(body){
@@ -69,7 +70,11 @@ function harness(){
   const call=(path,method='GET',payload,headers={})=>handle(new Request(`${ORIGIN}/api/${path}`,{method,headers:{'Content-Type':'application/json',Origin:ORIGIN,'CF-Connecting-IP':'192.0.2.7',...headers},
     body:payload===undefined?undefined:(payload instanceof Uint8Array?payload:JSON.stringify(payload))}),env);
   const adminCall=(path,method='GET',payload)=>call(path,method,payload,{'Cf-Access-Jwt-Assertion':admin.token});
-  return {env,emails,call,adminCall,async init(){admin=await adminSetup();}};
+  // The Observatory makes the watermarked copy before it approves.
+  const marks=new Map(), mark=async id=>{const file=jpeg();file.set(crypto.getRandomValues(new Uint8Array(32)),100);
+    marks.set(id,await markCopy((path,method,payload)=>call(path,method,payload,{'Cf-Access-Jwt-Assertion':admin.token,...(payload instanceof Uint8Array?{'Content-Length':String(payload.length)}:{})}),`submission/${id}`,file));};
+  const approve=async id=>{if(!marks.has(id))await mark(id);return adminCall(`admin/submissions/${id}/approve`,'POST',{});};
+  return {env,emails,call,adminCall,mark,marks,approve,async init(){admin=await adminSetup();}};
 }
 
 async function submit(h,file,extra={}){
@@ -110,7 +115,8 @@ test('full flow: submit, email, approve while publishing is off, turn on, entry 
     const part=await h.adminCall(`admin/submissions/${s.id}/file`);assert.equal(part.status,200);assert.equal(part.headers.get('accept-ranges'),'bytes');
     assert.equal((await h.adminCall(`admin/submissions/${s.id}`,'PATCH',{title:'Quiet Harbour at Night',tags:['Sea']})).status,200);
 
-    const approved=await (await h.adminCall(`admin/submissions/${s.id}/approve`,'POST',{})).json();
+    assert.equal((await h.adminCall(`admin/submissions/${s.id}/approve`,'POST',{})).status,409,'not before the watermarked copy exists');
+    const approved=await (await h.approve(s.id)).json(), marked=h.marks.get(s.id);
     assert.equal(approved.waiting,true);
     let catalog=JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());assert.equal(catalog.wallpapers.length,1,'nothing published while off');
     assert.equal(h.emails.length,2,'no live email yet');
@@ -121,24 +127,27 @@ test('full flow: submit, email, approve while publishing is off, turn on, entry 
     const entry=catalog.wallpapers[1];
     assert.equal(catalog.wallpapers[0].id,existing.id,'existing entries kept in order');
     assert.equal(entry.title,'Quiet Harbour at Night');assert.equal(entry.author,'Lina Artist');assert.deepEqual(entry.tags,['Sea']);assert.equal(entry.category,'Nature');
-    assert.equal(entry.remoteAsset.sha256,sha(file));assert.equal(entry.remoteAsset.byteCount,file.length);
-    assert.match(entry.remoteAsset.url,/^https:\/\/pub-d4eb33962237430cb93ba7ef5996bdda\.r2\.dev\/community\/quiet-harbour-at-night-[0-9a-f]{8}\.png$/);
+    assert.equal(entry.remoteAsset.sha256,sha(marked));assert.equal(entry.remoteAsset.byteCount,marked.length);
+    assert.deepEqual(entry.remoteAsset.clean,{sha256:sha(file),byteCount:file.length,extension:'png'});
+    assert.match(entry.remoteAsset.url,/^https:\/\/pub-d4eb33962237430cb93ba7ef5996bdda\.r2\.dev\/community\/quiet-harbour-at-night-[0-9a-f]{8}\.jpg$/);
     assert.ok(validateEntry(entry));
     const path=u=>new URL(u).pathname.slice(1);
-    assert.deepEqual(h.env.CATALOG.objects.get(path(entry.remoteAsset.url)).bytes,file);
+    assert.deepEqual(h.env.CATALOG.objects.get(path(entry.remoteAsset.url)).bytes,marked);
+    assert.ok(![...h.env.CATALOG.objects.values()].some(o=>sha(o.bytes)===sha(file)),'the clean file is nowhere in public storage');
     assert.ok(h.env.CATALOG.objects.has(path(entry.remoteAsset.thumbnailURL)));
     assert.ok([...h.env.CATALOG.objects.keys()].some(k=>k.startsWith('catalog-backups/')),'previous catalog backed up');
     assert.equal(h.env.CATALOG.objects.get('catalog.json').httpMetadata.cacheControl,'public, max-age=60');
-    assert.equal(h.env.SUBMISSIONS.objects.size,0,'staging emptied');
+    assert.deepEqual([...h.env.SUBMISSIONS.objects.keys()],[`originals/${entry.id.toLowerCase()}/${sha(file)}`],'staging emptied, the original kept privately');
+    assert.deepEqual(h.env.SUBMISSIONS.objects.values().next().value.bytes,file);
     assert.match(h.emails[2].subject,/is live in Aether/);assert.equal(h.emails[2].to[0],'lina@example.com');
     list=await (await h.adminCall('admin/submissions')).json();assert.equal(list.submissions[0].status,'published');assert.equal(list.submissions[0].wallpaperID,entry.id);
     assert.equal((await h.adminCall(`admin/submissions/${s.id}/thumbnail`)).status,200,'published preview served from public bucket');
 
     // With publishing on, approval publishes straight away.
     const second=await submit(h,png(5000),{title:'Second Light'});await second.complete();
-    const r=await (await h.adminCall(`admin/submissions/${second.id}/approve`,'POST',{})).json();
+    const r=await (await h.approve(second.id)).json();
     assert.equal(r.status,'published');assert.equal(JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text()).wallpapers.length,3);
-    assert.equal((await h.adminCall(`admin/submissions/${second.id}/approve`,'POST',{})).status,409,'cannot decide twice');
+    assert.equal((await h.approve(second.id)).status,409,'cannot decide twice');
   }finally{globalThis.fetch=originalFetch;}
 });
 
@@ -197,7 +206,10 @@ test('without storage bindings the form reports it is not open',async()=>{
 test('catalog entries match the app validator',()=>{
   const row={title:'Ünïcode Title!',category:'Nature',kind:'Animated',extension:'mov',palette:'{"primary":"000000","secondary":"111111","accent":"FFFFFF"}',
     pixel_width:3840,pixel_height:2160,sha256:'b'.repeat(64),byte_count:99,tags:'["A"]',author_name:'X'};
-  const e=catalogEntry(row,'ABCDEF12-0000-0000-0000-000000000000','V');
+  const copy={extension:'mov',sha256:'c'.repeat(64),byte_count:98};
+  const e=catalogEntry(row,'ABCDEF12-0000-0000-0000-000000000000','V',copy);
+  for(const clean of [{sha256:'c'.repeat(64),byteCount:99,extension:'mov'},{sha256:'x',byteCount:99,extension:'mov'},{sha256:'b'.repeat(64),byteCount:0,extension:'mov'},{sha256:'b'.repeat(64),byteCount:99,extension:'png'}])
+    assert.ok(!validateEntry({...e,remoteAsset:{...e.remoteAsset,clean}}),JSON.stringify(clean));
   assert.ok(validateEntry(e));assert.match(e.remoteAsset.url,/community\/unicode-title-abcdef12\.mov$/);
   assert.ok(!validateEntry({...e,remoteAsset:{...e.remoteAsset,url:'https://evil.example/x.mov'}}));
   assert.ok(!validateEntry({...e,kind:'Static'}));
@@ -211,7 +223,7 @@ test('large files upload in several parts and are reassembled byte for byte',asy
     const stored=h.env.SUBMISSIONS.objects.get(`submissions/${s.id}/original`);
     assert.deepEqual(stored.bytes,file);assert.equal(h.env.SUBMISSIONS.objects.has(`submissions/${s.id}/upload`),false,'temporary assembly removed');
     assert.equal(validateEntry({...catalogEntry({title:'Big',category:'Nature',kind:'Static',extension:'png',palette:'{"primary":"000000","secondary":"000000","accent":"000000"}',
-      pixel_width:7680,pixel_height:4320,sha256:'c'.repeat(64),byte_count:LIMITS.appMaxBytes+1,tags:'[]',author_name:'A'},'ABCDEF12-0000-0000-0000-000000000000','V')}),false,'over the app limit is never published');
+      pixel_width:7680,pixel_height:4320,sha256:'c'.repeat(64),byte_count:LIMITS.appMaxBytes+1,tags:'[]',author_name:'A'},'ABCDEF12-0000-0000-0000-000000000000','V',{extension:'png',sha256:'d'.repeat(64),byte_count:9})}),false,'over the app limit is never published');
   }finally{LIMITS.partSize=original;globalThis.fetch=originalFetch;}
 });
 
@@ -296,15 +308,17 @@ test('a scene goes from upload to review to a catalog entry with its picture and
     assert.equal(file.headers.get('Content-Type'),'image/png','review shows the picture, not the package');
     assert.deepEqual(new Uint8Array(await file.arrayBuffer()),media);
     await h.adminCall('admin/settings/publishing','PUT',{value:'on'});
-    const r=await (await h.adminCall(`admin/submissions/${s.id}/approve`,'POST',{})).json();
+    const r=await (await h.approve(s.id)).json();
     assert.equal(r.status,'published');
     const catalog=JSON.parse(new TextDecoder().decode(h.env.CATALOG.objects.get('catalog.json').bytes));
     const entry=catalog.wallpapers.find(w=>w.title==='Quiet Harbour');
     assert.ok(validateEntry(entry));
-    assert.match(entry.remoteAsset.url,/\.png$/);assert.equal(entry.remoteAsset.sha256,sha(media));assert.equal(entry.remoteAsset.byteCount,4000);
+    const marked=h.marks.get(s.id);
+    assert.match(entry.remoteAsset.url,/\.jpg$/);assert.equal(entry.remoteAsset.sha256,sha(marked));assert.deepEqual(entry.remoteAsset.clean,{sha256:sha(media),byteCount:4000,extension:'png'});
     assert.equal(entry.scene.clock.style,'Editorial');assert.equal(entry.sceneLayers,undefined,'older apps never see unknown effect names');
     const stored=h.env.CATALOG.objects.get(new URL(entry.remoteAsset.url).pathname.slice(1));
-    assert.deepEqual(stored.bytes,media,'only the picture is published');
+    assert.deepEqual(stored.bytes,marked,'only the watermarked picture is published');
+    assert.deepEqual(h.env.SUBMISSIONS.objects.get(`originals/${entry.id.toLowerCase()}/${sha(media)}`).bytes,media,'the picture without its package is kept privately');
     assert.ok(!h.env.SUBMISSIONS.objects.has(`submissions/${s.id}/scene.json`));
   }finally{globalThis.fetch=originalFetch;}
 });
@@ -333,8 +347,9 @@ test('focus point: only two numbers from 0 to 1, rounded, or nothing',()=>{
 test('focus point: catalog entry carries it only when marked, and the check refuses bad shapes',()=>{
   const row={title:'Fox',category:'Animal',kind:'Static',extension:'png',palette:'{"primary":"000000","secondary":"000000","accent":"000000"}',
     pixel_width:3840,pixel_height:2160,sha256:'b'.repeat(64),byte_count:100,tags:'[]',author_name:'A'};
-  assert.equal('focusPoint' in catalogEntry(row,'ABCDEF12-0000-0000-0000-000000000000','V'),false);
-  const e=catalogEntry({...row,focus_x:0.7,focus_y:0.2},'ABCDEF12-0000-0000-0000-000000000000','V');
+  const copy={extension:'png',sha256:'c'.repeat(64),byte_count:98};
+  assert.equal('focusPoint' in catalogEntry(row,'ABCDEF12-0000-0000-0000-000000000000','V',copy),false);
+  const e=catalogEntry({...row,focus_x:0.7,focus_y:0.2},'ABCDEF12-0000-0000-0000-000000000000','V',copy);
   assert.deepEqual(e.focusPoint,{x:0.7,y:0.2});assert.ok(validateEntry(e));
   for(const bad of [{x:0.7},{x:2,y:0.2},{x:'0.7',y:0.2},null,{x:0.1,y:0.2,z:1}])
     assert.equal(validateEntry({...e,focusPoint:bad}),false,JSON.stringify(bad));
@@ -352,7 +367,7 @@ test('focus point: artist marks it, reviewer moves it, the published entry has t
     assert.deepEqual(list.submissions[0].focusPoint,{x:0.2,y:0.8},'leaving the key out keeps the point');
     assert.equal((await h.adminCall(`admin/submissions/${s.id}`,'PATCH',{focusPoint:{x:0.65,y:0.4}})).status,200);
     await h.adminCall('admin/settings/publishing','PUT',{value:'on'});
-    await h.adminCall(`admin/submissions/${s.id}/approve`,'POST',{});
+    await h.approve(s.id);
     const catalog=JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());
     assert.deepEqual(catalog.wallpapers[1].focusPoint,{x:0.65,y:0.4});
     assert.equal('focusPoint' in catalog.wallpapers[0],false,'other entries untouched');
@@ -360,7 +375,7 @@ test('focus point: artist marks it, reviewer moves it, the published entry has t
     // A reviewer can also clear it: the next submission is published without the key.
     const t=await submit(h,png(5000),{title:'Clear Sky',focusPoint:{x:0.1,y:0.1}});await t.complete();
     assert.equal((await h.adminCall(`admin/submissions/${t.id}`,'PATCH',{focusPoint:null})).status,200);
-    await h.adminCall(`admin/submissions/${t.id}/approve`,'POST',{});
+    await h.approve(t.id);
     const after=JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());
     assert.equal('focusPoint' in after.wallpapers[2],false);
   }finally{globalThis.fetch=originalFetch;}
@@ -394,7 +409,7 @@ test('take down: the entry leaves the catalog, artist files are deleted, the art
   try{
     await h.adminCall('admin/settings/publishing','PUT',{value:'on'});
     const s=await submit(h,png(4100));await s.complete();
-    await h.adminCall(`admin/submissions/${s.id}/approve`,'POST',{});
+    await h.approve(s.id);
     let catalog=JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());
     const entry=catalog.wallpapers[1];const path=u=>new URL(u).pathname.slice(1);
     assert.ok(h.env.CATALOG.objects.has(path(entry.remoteAsset.url)));
@@ -404,6 +419,7 @@ test('take down: the entry leaves the catalog, artist files are deleted, the art
     catalog=JSON.parse(await (await h.env.CATALOG.get('catalog.json')).text());
     assert.deepEqual(catalog.wallpapers.map(w=>w.id),[existing.id],'only the artist entry is gone');
     assert.ok(!h.env.CATALOG.objects.has(path(entry.remoteAsset.url))&&!h.env.CATALOG.objects.has(path(entry.remoteAsset.thumbnailURL)),'artist files deleted');
+    assert.ok(![...h.env.SUBMISSIONS.objects.keys()].some(k=>k.startsWith('originals/')),'and the private original');
     assert.ok([...h.env.CATALOG.objects.keys()].filter(k=>k.startsWith('catalog-backups/')).length>=2,'catalog backed up before the change');
     const mail=h.emails.at(-1);assert.match(mail.subject,/has been removed from Aether/);assert.ok(mail.text.includes('copyright report'));assert.equal(mail.to[0],'lina@example.com');
     const row=(await (await h.adminCall('admin/submissions')).json()).submissions.find(x=>x.id===s.id);
@@ -421,10 +437,13 @@ test('test publish: real copies and a checked entry, but the live catalog, the s
   try{
     const file=png(4200);const s=await submit(h,file);await s.complete();
     const before=await (await h.env.CATALOG.get('catalog.json')).text(), sent=h.emails.length;
+    assert.equal((await h.adminCall(`admin/submissions/${s.id}/test-publish`,'POST',{})).status,400,'needs the watermarked copy');
+    await h.mark(s.id);
     const r=await (await h.adminCall(`admin/submissions/${s.id}/test-publish`,'POST',{})).json();
     assert.ok(r.checks.length>=4,JSON.stringify(r));assert.match(r.entry.remoteAsset.url,/\/community-test\//);assert.ok(validateEntry(r.entry));
     const path=u=>new URL(u).pathname.slice(1);
-    assert.deepEqual(h.env.CATALOG.objects.get(path(r.entry.remoteAsset.url)).bytes,file);
+    assert.deepEqual(h.env.CATALOG.objects.get(path(r.entry.remoteAsset.url)).bytes,h.marks.get(s.id));
+    assert.ok(![...h.env.CATALOG.objects.values()].some(o=>sha(o.bytes)===sha(file)),'a test never makes the clean file public');
     assert.equal(await (await h.env.CATALOG.get('catalog.json')).text(),before,'live catalog unchanged');
     const testCatalog=JSON.parse(await (await h.env.CATALOG.get('catalog-test.json')).text());
     assert.equal(testCatalog.wallpapers.length,2);assert.equal(testCatalog.wallpapers[1].id,r.entry.id);

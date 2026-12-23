@@ -21,7 +21,12 @@ To report a weakness, write to contact@aetherart.app (also in `/.well-known/secu
 
 ## "Support this art"
 
-Whether someone is a supporter is decided in the Mac app from Apple's signed purchase record. The website must never offer a second way in: no unlock codes, no "is supporter" endpoint that trusts its caller. If the server ever has to know, it verifies Apple's signed transaction itself, including signature chain, bundle ID, product, environment and revocation.
+Public storage only holds copies with the watermark inside the picture. The clean originals are in the private bucket and leave it through one route, for a purchase that Apple signed ([ADR 0004](ADR-0004-clean-files-for-supporters.md)).
+
+- **No clean file in public storage**, not for a test, not for a minute. `publishApproved`, `testPublish` and `catalogEntry` need the watermarked copy; `tests/submissions.test.js` looks for the clean file in the public bucket.
+- **The server checks Apple's signature itself** (`server/apple.js`): the certificate chain up to Apple's pinned root, the App Store markers, bundle ID, product, environment and refund. It never believes a "supporter" flag from the app, and there are no unlock codes.
+- **Limits belong to the purchase**, not to the device or address, so sharing one purchase doesn't help a crowd (`DAILY` in `server/originals.js`).
+- **Nothing readable is stored:** passes and purchase numbers only as hashes. Changing `RATE_LIMIT_SALT` would forget every refund, so don't change it without a plan.
 
 ## Before a pull request
 

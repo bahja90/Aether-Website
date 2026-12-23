@@ -259,3 +259,14 @@ dialog label.check { display: flex; flex-direction: row; justify-content: flex-s
 .artist-tools label.check input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: #8E5BFF; }
 .account-actions button { padding: 7px 12px; border-radius: 9px; background: #ffffff10; color: #fff; font-weight: 550; font-size: 14px; }
 .account-actions .ghost-danger { border-radius: 9px; }
+/* Watermarked copies and the switch-over (0.66) */
+.marked-actions, .protect-steps { display: flex; flex-wrap: wrap; gap: 8px; }
+.marked-actions button, .protect-steps button, .protect-list button { padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--line-2); }
+.marked-actions button[hidden] { display: none; }
+.protect { margin-bottom: 18px; padding: 14px 18px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.protect summary { cursor: pointer; }
+.protect summary span { color: var(--muted); font-size: 13px; margin-left: 8px; }
+.protect-steps { margin: 12px 0; }
+.protect button:disabled, .marked-actions button:disabled { opacity: .45; cursor: default; }
+.protect-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.protect-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }

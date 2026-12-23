@@ -1,0 +1,5 @@
+# Found a security problem in the Aether app or website? Thank you for telling us privately.
+Contact: mailto:contact@aetherart.app
+Expires: 2027-12-01T00:00:00Z
+Preferred-Languages: en, ar
+Canonical: https://aetherart.app/.well-known/security.txt

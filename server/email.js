@@ -23,6 +23,20 @@ export async function sendEmail(env,{to,subject,text,image}){
 export const SIGNATURE='Mohamed, Aether Engine';
 
 export const templates={
+  // The quick form accepts any address, so this email must not carry text typed into it: otherwise
+  // strangers could be sent someone else's message in our name.
+  receivedUnverified:s=>({subject:'We received a wallpaper sent with your email address',text:
+`Hi,
+
+A wallpaper was sent to Aether Art with this email address and is now in our review queue. Every wallpaper is looked at by a person, and we’ll email you as soon as it’s done.
+
+You can follow it, or withdraw it while it’s in review, by logging in with this address: https://aetherart.app/artist.html
+
+If you didn’t send it, reply to this email and we’ll delete it.
+
+Reference: ${s.id}
+
+${SIGNATURE}`}),
   received:s=>({subject:`Thanks, we’ve got “${s.title}”`,text:
 `Hi ${s.author_name},
 

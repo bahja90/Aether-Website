@@ -18,11 +18,13 @@ Cloudflare deploys production after commits to main. The public pages are static
 - `dist/brand.html`: identity guide
 - `dist/assets`: bundled artwork previews and monogram reference
 
-## Security headers
-`dist/_headers` sets HSTS, a strict Content-Security-Policy (no inline or third-party scripts; inline style attributes allowed), `X-Frame-Options: DENY` and one-week caching for `/assets/*`. Adding an external script, font, image host or API origin requires updating the CSP; `tests/headers.test.js` enforces this.
+## Security
+Every change follows [docs/SECURITY.md](docs/SECURITY.md).
+
+`dist/_headers` sets HSTS, a strict Content-Security-Policy (our own scripts and styles only; inline style attributes allowed; Trusted Types), `X-Frame-Options: DENY`, a Permissions-Policy and one-week caching for `/assets/*`. Adding an external script, font, image host or API origin requires updating the CSP; `tests/headers.test.js` enforces this.
 
 ## Checks
-Run `npm test` with Node 24. Static preview does not run the protected API.
+Run `npm test` with Node 24. `tests/security.test.js` runs attacks against the real handlers. Static preview does not run the protected API.
 
 ## Local preview
 Run `python3 -m http.server 8000 --directory dist`, then open http://localhost:8000.

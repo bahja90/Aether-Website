@@ -45,3 +45,13 @@ See `docs/ADR-0001-author-submissions.md`. Production bindings: `SUBMISSIONS` �
 - Work sent from an account takes the name, email and website from the profile. Blocked accounts can't log in or send work.
 - **Observatory › Artists › Artist accounts:** list of accounts with counts; Verify adds a badge; Block logs the artist out everywhere. The switch "Keep the quick form open" is the D1 setting `open_form` (missing = on). Turn it off to retire the old form without an account; the page then shows only Sign Up / Log In.
 - Artists can ask for a published wallpaper to be removed; that emails `ADMIN_EMAIL` (the Artist Agreement promises removal within 14 days). Take it down from Review › Live.
+
+## Security update — 23 December 2026
+
+The rules are in `docs/SECURITY.md`. No migration is needed. Artists who are logged in when it deploys have to log in once more, because the cookie has a new name.
+
+- **Email budget:** `EMAILS_PER_DAY` (optional Pages variable, default 100) is the Resend plan's daily allowance. Sign-in emails use at most 80% of it, and addresses without an account at most 50%, so review results and existing artists always get through. Raise it when the plan allows more.
+- **Sign-in links** work once, and only in the browser that asked for them. The 6-digit code works in any browser.
+- **Artist page › Account › Your devices:** logs the artist out everywhere.
+- **Observatory › Review:** the large picture is the file the artist really sent. A warning appears if the browser can't show it or its size differs from what was declared. Work from the quick form is marked "not confirmed", because nobody proved the email address is theirs.
+- **Cloudflare dashboard:** add a rate limiting rule on `/api/`, and keep the Access policy on preview and old deployment addresses, since those keep running the code they were built from.

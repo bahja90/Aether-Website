@@ -24,7 +24,7 @@ test('ratings upsert one vote, average correctly, reject invalid stars and unkno
 });
 test('downloads deduplicate per installation, wallpaper and day; no purchase ingestion',async()=>{globalThis.fetch=async()=>Response.json({version:3,wallpapers:[{id,title:'Test',kind:'Animated'}]});try{const e=env();for(let i=0;i<2;i++)assert.equal((await handle(request('events','POST',{wallpaperID:id,type:'download'}),e)).status,200);assert.equal(e.DB.sql.prepare('SELECT count(*) n FROM events').get().n,1);assert.equal((await handle(request('purchases','POST',{wallpaperID:id,purchases:999}),e)).status,404);}finally{globalThis.fetch=originalFetch;}});
 test('rate limit prevents unbounded anonymous writes',async()=>{const e=env();let last;for(let i=0;i<62;i++)last=await handle(request('ratings'),e);assert.equal(last.status,429);});
-test('oversized JSON fails without persisting a report',async()=>{const e=env();const r=await handle(request('reports','POST',{details:'x'.repeat(9000)}),e);assert.equal(r.status,503);assert.equal(e.DB.sql.prepare('SELECT count(*) n FROM reports').get().n,0);});
+test('oversized JSON fails without persisting a report',async()=>{const e=env();const r=await handle(request('reports','POST',{details:'x'.repeat(9000)}),e);assert.equal(r.status,400);assert.equal(e.DB.sql.prepare('SELECT count(*) n FROM reports').get().n,0);});
 test('Access verifies signatures, expiry and audience; authorized admin overview and report moderation work',async()=>{
  const pair=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
  const jwk=await crypto.subtle.exportKey('jwk',pair.publicKey);jwk.kid='test';

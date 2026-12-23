@@ -1,7 +1,7 @@
 // Anonymous download counts (Aether 0.64.10 and later). The app reports every finished download
 // with the wallpaper's ID only: no installation identifier, nothing about the Mac. One count per
 // network, wallpaper and day, so retries and repeat downloads don't inflate the numbers.
-import {json,hash} from './util.js';
+import {json,hash,visitor} from './util.js';
 
 const day=()=>new Date().toISOString().slice(0,10);
 // Before migration 0006 the table doesn't exist; read as empty instead of failing.
@@ -11,8 +11,8 @@ const optional=async run=>{try{return await run();}catch{return {results:[]};}};
 export async function countDownload(request,env,wallpaperID,published){
   const id=String(wallpaperID||'').toLowerCase();
   if(!/^[0-9a-f-]{36}$/.test(id)||!published.some(w=>w.id.toLowerCase()===id))return json({error:'Wallpaper is not published'},400);
-  const ip=request.headers.get('CF-Connecting-IP')||'unknown', today=day();
-  const key=await hash(`${env.RATE_LIMIT_SALT}:download:${ip}:${id}:${today}`);
+  const today=day();
+  const key=await hash(`${env.RATE_LIMIT_SALT}:download:${visitor(request)}:${id}:${today}`);
   const expires=Math.floor(Date.parse(today+'T00:00:00Z')/1000)+2*86400;
   const seen=await env.DB.prepare('INSERT INTO rate_limits(key,count,expires) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1 RETURNING count').bind(key,expires).first();
   if(seen.count>1)return json({accepted:true,counted:false});

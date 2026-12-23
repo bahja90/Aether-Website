@@ -138,6 +138,7 @@ function move(step) { const list = inQueue(), i = list.findIndex((s) => s.id ===
 function renderStage() {
   const s = (subs?.submissions || []).find((x) => x.id === currentId);
   const screen = $('#screen'), form = $('#inspector');
+  $('#stage-warning')?.remove();
   form.hidden = !s;
   $('#open-original').hidden = !s || ['refused', 'withdrawn'].includes(s.status);
   if (!s) { $('#live-actions').hidden = true; screen.replaceChildren(el('p', { className: 'empty', textContent: queueStatus === 'pending' ? 'Nothing waiting for review. New submissions appear here.' : 'Choose a wallpaper from the list.' })); return; }
@@ -147,7 +148,17 @@ function renderStage() {
   const closed = ['refused', 'withdrawn'].includes(s.status);
   const mediaView = closed ? el('p', { className: 'empty', textContent: s.removed ? 'Taken down: the files were deleted from public storage.' : s.status === 'withdrawn' ? 'Withdrawn by the artist; the file was deleted.' : 'The file was deleted after refusal.' })
     : s.kind === 'Animated' ? el('video', { src: file, poster: thumb, muted: true, loop: true, autoplay: !reduce, playsInline: true, controls: reduce })
-    : el('img', { src: s.extension === 'aetherscene' ? file : thumb, alt: `Preview of ${s.title}` });
+    : el('img', { src: file, alt: s.title });
+  // The artist's browser makes the small preview, so it could show something else than the file that
+  // gets published. The stage therefore always shows the real file and says so when it can't.
+  const warn = (text) => { if (currentId === s.id && !$('#stage-warning')) $('#device').after(el('p', { id: 'stage-warning', className: 'stage-warning', role: 'alert', textContent: text })); };
+  if (!closed) {
+    mediaView.addEventListener('error', () => warn('This browser can’t show the original file. Use “Open original” and look at it before you approve: the small preview was made by the sender and may differ.'));
+    mediaView.addEventListener(s.kind === 'Animated' ? 'loadedmetadata' : 'load', () => {
+      const w = mediaView.naturalWidth || mediaView.videoWidth, h = mediaView.naturalHeight || mediaView.videoHeight;
+      if (w && h && (w !== s.pixelWidth || h !== s.pixelHeight)) warn(`The sender said ${s.pixelWidth} × ${s.pixelHeight}, but the file is really ${w} × ${h}.`);
+    });
+  }
   if (s.extension === 'aetherscene' && s.status !== 'refused' && s.status !== 'published') {
     // Scenes: the picture or video with a live preview of the artist's effects and clock on top.
     const canvas = el('canvas', { className: 'scene-canvas', ariaHidden: 'true' });
@@ -197,7 +208,7 @@ function renderStage() {
   f.category.replaceChildren(...[...subs.categories, ...(subs.categories.some((c) => c.value === s.category) ? [] : [{ value: s.category, title: s.category }])].map((c) => new Option(c.title, c.value, false, c.value === s.category)));
   for (const input of [f.title, f.authorName, f.tags, f.category]) input.disabled = !editable;
   const facts = [['File', `${s.extension === 'aetherscene' ? 'Scene with a ' + (s.kind === 'Animated' ? 'video' : 'still') : s.kind === 'Animated' ? 'Video' : 'Still'}, ${s.extension.toUpperCase()}, ${s.pixelWidth} × ${s.pixelHeight} (${quality(s)}), ${(s.byteCount / 1048576).toFixed(1)} MB`],
-    ['Email', s.authorEmail], ['Website', s.authorURL || 'None'], ['AI tools', s.aiTools === 'yes' ? 'Yes' : 'No'],
+    ['Email', s.fromAccount ? s.authorEmail : `${s.authorEmail} (not confirmed: sent with the quick form)`], ['Website', s.authorURL || 'None'], ['AI tools', s.aiTools === 'yes' ? 'Yes' : 'No'],
     ['Rights', s.agreementVersion ? `Accepted the Artist Agreement (version ${s.agreementVersion}) on ${s.rightsConfirmedAt} UTC` : `Confirmed the older contribution terms on ${s.rightsConfirmedAt} UTC`], ['Sent', `${s.submittedAt} UTC`],
     ['Emails', `Received: ${s.receivedEmail || '—'}${s.decisionEmail ? `, decision: ${s.decisionEmail}` : ''}`]];
   if (s.publishedAt) facts.push([s.removed ? 'Was live from' : 'Live since', `${s.publishedAt} UTC`]);

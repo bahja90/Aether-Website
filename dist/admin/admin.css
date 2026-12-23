@@ -109,6 +109,7 @@ main { padding: 28px 24px 60px; max-width: 1560px; margin: 0 auto; }
 .device .screen .scene-stack { position: relative; width: 100%; height: 100%; }
 .device .screen .scene-stack img, .device .screen .scene-stack video { position: absolute; inset: 0; }
 .device .screen .scene-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.stage-warning { max-width: 820px; margin: 18px auto 0; padding: 12px 16px; border: 1px solid #FF9E7A66; border-radius: 10px; background: #FF9E7A1f; color: #FFD9C7; font-size: 14px; line-height: 1.5; }
 .device .neck { width: 12%; height: 52px; background: linear-gradient(#C9CCE6, #8F93B3); margin-top: 11px; clip-path: polygon(8% 0, 92% 0, 100% 100%, 0 100%); }
 .device .foot { width: 32%; height: 6px; border-radius: 3px; background: #A8ACCB; }
 .device.macbook { width: min(100%, 760px); }

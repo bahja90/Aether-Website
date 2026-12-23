@@ -36,13 +36,13 @@ function setup(){
   return {env,sent,deleted,restore:()=>{globalThis.fetch=original;}};
 }
 async function signIn(env,sent,email='lina@example.com'){
-  await handle(req('artist/sign-in',{method:'POST',payload:{email}}),env);
-  const token=sent.at(-1).text.match(/#t=([0-9a-f]{64})/)[1];
-  const r=await handle(req('artist/session',{method:'POST',payload:{token}}),env);
+  const asked=await handle(req('artist/sign-in',{method:'POST',payload:{email}}),env);
+  const token=sent.at(-1).text.match(/#t=([0-9a-f]{64})/)[1], link=asked.headers.get('Set-Cookie').split(';')[0];
+  const r=await handle(req('artist/session',{method:'POST',payload:{token},cookie:link}),env);
   assert.equal(r.status,200);
   const cookie=r.headers.get('Set-Cookie');
   assert.match(cookie,/HttpOnly/);assert.match(cookie,/Secure/);assert.match(cookie,/SameSite=Strict/);
-  return {cookie:cookie.split(';')[0],token};
+  return {cookie:cookie.split(';')[0],token,link};
 }
 
 test('anyone can sign up: a code and a link by email, the same answer every time, nothing for a blocked account',async()=>{
@@ -74,7 +74,7 @@ test('the 6-digit code logs in once, wrong codes lock it after five tries, and a
     const verify=(c,ip='192.0.2.20')=>handle(req('artist/verify',{method:'POST',payload:{email:'mira@example.com',code:c},ip}),env);
     assert.equal((await verify(wrong)).status,400);
     const ok=await verify(code);assert.equal(ok.status,200);
-    const cookie=ok.headers.get('Set-Cookie').split(';')[0];assert.match(ok.headers.get('Set-Cookie'),/Path=\/api;/);
+    const cookie=ok.headers.get('Set-Cookie').split(';')[0];assert.match(ok.headers.get('Set-Cookie'),/^__Host-.*Path=\/;/);
     assert.equal((await verify(code)).status,400,'used once');
     const me=await (await handle(req('artist/me',{cookie}),env)).json();
     assert.equal(me.needsProfile,true);assert.equal(me.profile.email,'mira@example.com');assert.deepEqual(me.items,[]);
@@ -158,8 +158,8 @@ test('a sign-in link works once, and without email set up sign-in says so',async
   const {env,sent,restore}=setup();
   try{
     submission(env.DB.sql,{title:'Dune',status:'pending'});
-    const {token}=await signIn(env,sent);
-    assert.equal((await handle(req('artist/session',{method:'POST',payload:{token}}),env)).status,400,'used once');
+    const {token,link}=await signIn(env,sent);
+    assert.equal((await handle(req('artist/session',{method:'POST',payload:{token},cookie:link}),env)).status,400,'used once');
     assert.equal((await handle(req('artist/me'),env)).status,401,'no cookie, no page');
     delete env.RESEND_API_KEY;
     assert.equal((await handle(req('artist/sign-in',{method:'POST',payload:{email:'lina@example.com'},ip:'192.0.2.10'}),env)).status,503);

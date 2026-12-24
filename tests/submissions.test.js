@@ -45,7 +45,7 @@ function png(size){const b=new Uint8Array(size);b.set([0x89,0x50,0x4E,0x47,0x0D,
 const jpeg=()=>{const b=new Uint8Array(500);b.set([0xFF,0xD8,0xFF,0xE0]);return b;};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const meta=(file,extra={})=>({authorName:'Lina Artist',authorEmail:'lina@example.com',authorURL:'https://lina.example',title:'Quiet Harbour',category:'Nature',
-  tags:['Sea','Night','sea'],description:'Painted in Krita.',aiTools:'no',rights:true,agreement:'2026-12-11',extension:'png',byteCount:file.length,sha256:sha(file),pixelWidth:3840,pixelHeight:2160,
+  tags:['Sea','Night','sea'],description:'Painted in Krita.',aiTools:'no',rights:true,agreement:'2026-12-23',extension:'png',byteCount:file.length,sha256:sha(file),pixelWidth:3840,pixelHeight:2160,
   palette:{primary:'102030',secondary:'405060',accent:'A0B0C0'},...extra});
 
 async function adminSetup(){

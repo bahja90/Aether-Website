@@ -28,6 +28,8 @@ test('submit page asks for the current Artist Agreement, which the server requir
   assert.match(html,/href="artist-agreement\.html"/);
   assert.match(js,/agreement:f\.rights\.dataset\.agreement/);
   assert.ok(page.includes(`Version ${AGREEMENT_VERSION}`),'agreement page shows the version the server checks');
+  assert.match(page,/add Aether’s watermark to the copy that people who use Aether for free receive/);
+  assert.match(readFileSync(new URL('../dist/artist.html',import.meta.url),'utf8'),new RegExp(`data-agreement="${AGREEMENT_VERSION}"`),'the artist page asks for the same version');
   assert.doesNotMatch(page+html,/\bAuthor\b/,'creators are called Artist');
 });
 test('submit page offers exactly the app’s sidebar categories, in the app’s order',async()=>{

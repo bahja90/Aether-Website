@@ -52,7 +52,7 @@ const existing={id:CATALOG_ID.toUpperCase(),title:'Violet Current',collection:'A
   remoteAsset:{url:'https://cdn.aetherart.app/violet.png',thumbnailURL:'https://cdn.aetherart.app/violet-preview.jpg',sha256:'a'.repeat(64),byteCount:10}};
 export const png=size=>{const b=new Uint8Array(size);b.set([0x89,0x50,0x4E,0x47]);for(let i=8;i<size;i++)b[i]=i%251;return b;};
 export const jpeg=(size=500)=>{const b=new Uint8Array(size);b.set([0xFF,0xD8,0xFF,0xE0]);return b;};
-export const meta=(file,extra={})=>({authorName:'Lina Artist',authorEmail:'lina@example.com',title:'Quiet Harbour',category:'Nature',tags:[],aiTools:'no',rights:true,agreement:'2026-12-11',
+export const meta=(file,extra={})=>({authorName:'Lina Artist',authorEmail:'lina@example.com',title:'Quiet Harbour',category:'Nature',tags:[],aiTools:'no',rights:true,agreement:'2026-12-23',
   extension:'png',byteCount:file.length,sha256:createHash('sha256').update(file).digest('hex'),pixelWidth:3840,pixelHeight:2160,palette:{primary:'102030',secondary:'405060',accent:'A0B0C0'},...extra});
 
 /** Uploads `file` as the watermarked copy of `target`; returns its bytes. */

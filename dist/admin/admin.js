@@ -310,7 +310,7 @@ $('#approve').onclick = () => busy(async () => {
   await api(`/api/admin/submissions/${s.id}`, 'PATCH', edits());
   await ensureMarked(s);
   const r = await api(`/api/admin/submissions/${s.id}/approve`, 'POST', {});
-  toast(r.waiting ? `Approved “${s.title}”. It goes live when publishing is on.` : `“${s.title}” is live. The artist has been emailed.`);
+  const title = edits().title; toast(r.waiting ? `Approved “${title}”. It goes live when publishing is on.` : `“${title}” is live. The artist has been emailed.`);
   currentId = next || null; await loadSubs();
 });
 $('#refuse').onclick = () => {
